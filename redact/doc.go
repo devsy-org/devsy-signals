@@ -1,4 +1,5 @@
-// Package redact masks credentials in log text and JSON documents.
+// Package redact masks credentials in log text, JSON documents and
+// streams.
 //
 // # Threat model
 //
@@ -90,6 +91,14 @@
 // stable across patch releases; a new shape is added only in a minor release,
 // with entries in fixtures/redact/token_shapes.json.
 //
+// # Streams
+//
+// Stream takes chunks of any size and gives the same output however the
+// input is split.
+//
+// A record is a line. A record is held up to 64 KiB; a longer one is masked
+// whole.
+//
 // A private key block runs from a BEGIN line to an END line. The labels are
 // matched anywhere in a line, not only at its start, as the text scanner
 // matches every other shape: text before BEGIN on its line is kept, and text
@@ -111,8 +120,8 @@
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
 //
-// A member masker masks the value under any credential-word key in
-// JSON-looking text, byte by byte:
+// A member masker runs on the stream output, after the record rules. It masks
+// the value under any credential-word key in JSON-looking text, byte by byte:
 // strings, escapes, nested arrays and objects, and bare values. A key is read
 // with its JSON escapes decoded (\u0070assword is password), by the same
 // decoder that the scan of fragments uses, so a name masks however it is

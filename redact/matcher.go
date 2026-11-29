@@ -123,3 +123,6 @@ func (m *byteMatcher) advance(scan matchScan, value byte) matchScan {
 // longest is the length of the longest registered form that ends at the byte
 // just read.
 func (s matchScan) longest() int { return int(s.ending) }
+
+// proper is how many trailing bytes could still begin a registered form.
+func (s matchScan) proper() int { return int(s.partial) }
