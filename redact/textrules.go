@@ -9,8 +9,17 @@ import (
 // and their ranges are merged, so one rule cannot hide another's match.
 func (r *Redactor) textSpans(value string) []matchSpan {
 	spans := r.registeredSpans(value)
+	flags := ruleFlags{}
+	if r != nil {
+		flags = ruleFlags{folded: r.foldedHeaders}
+	}
+	spans = append(spans, scanRuleSpans(value, flags)...)
 	slices.SortFunc(spans, func(a, b matchSpan) int { return a.start - b.start })
 	return spans
+}
+
+type ruleFlags struct {
+	folded bool
 }
 
 func (r *Redactor) registeredSpans(value string) []matchSpan {
@@ -22,6 +31,8 @@ func (r *Redactor) registeredSpans(value string) []matchSpan {
 	}
 	return spans
 }
+
+type headerMatch struct{ prefixEnd, end int }
 
 func applySpans(value string, spans []matchSpan, mask string) string {
 	if len(spans) == 0 {

@@ -7,6 +7,9 @@
 // message. The package does not defend against a caller that encodes a secret
 // on purpose, and it does not authenticate or classify the data it is given.
 //
+// Matching is ASCII only. Keywords and header names fold the 26 ASCII letters
+// and nothing else, so no input takes a Unicode folding path.
+//
 // # Credential words
 //
 // One table, fixtures/redact/credential_words.json, decides which names are

@@ -14,3 +14,21 @@ func TestCredentialKey(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyValueFreeText(t *testing.T) {
+	t.Parallel()
+	r := New(Options{})
+	for _, test := range []struct{ input, want string }{
+		{"password=one&next=1", "password=***&next=1"},
+		{"password=\"one two\" tail", "password=*** tail"},
+		{"token='it\\'s two' tail", "token=*** tail"},
+		{"failed:password=abc ok", "failed:password=*** ok"},
+		{"bearer:abc ok", "bearer:*** ok"},
+		{"basic validation failed", "basic validation failed"},
+		{"pwd=/reports/summary", "pwd=/reports/summary"},
+	} {
+		if got := r.Redact(test.input); got != test.want {
+			t.Errorf("Redact(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
