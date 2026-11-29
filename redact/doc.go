@@ -7,6 +7,19 @@
 // message. The package does not defend against a caller that encodes a secret
 // on purpose, and it does not authenticate or classify the data it is given.
 //
+// # Uncoverable shape
+//
+// A bare value has no key, scheme, prefix or registered value, so nothing
+// distinguishes it from ordinary output. Three shapes are known:
+//
+//   - A: a quoted string alone on its line in a one-element array.
+//   - B: a quoted string alone on its line after a "[" that never closes.
+//   - E: a multi-line object whose key is not a credential word and whose
+//     quoted value sits on the next line.
+//
+// Masking them would mask every string list and every JSON value. Register
+// the value with Options.Values to mask it.
+//
 // Matching is ASCII only. Keywords and header names fold the 26 ASCII letters
 // and nothing else, so no input takes a Unicode folding path.
 //

@@ -10,6 +10,15 @@ const (
 	embeddedPasswordInput = `password='before {"public":true} {{canary:fragment}}' public tail`
 )
 
+func TestRecoverMalformedCredentialKey(t *testing.T) {
+	t.Parallel()
+	got := New(Options{}).Redact(malformedJSONInput)
+	if strings.Contains(got, "{{canary:malformed}}") ||
+		!strings.Contains(got, `"note":"public context"`) {
+		t.Errorf("malformed JSON leaked or lost a public field: %s", got)
+	}
+}
+
 func TestCredentialSpansAcrossDocumentFragments(t *testing.T) {
 	t.Parallel()
 	got := New(Options{}).Redact(embeddedPasswordInput)

@@ -15,6 +15,7 @@ func (r *Redactor) textSpans(value string) []matchSpan {
 		flags = ruleFlags{folded: r.foldedHeaders}
 	}
 	spans = append(spans, scanRuleSpans(value, flags)...)
+	spans = append(spans, scanMalformedKeys(value)...)
 	for _, match := range scanTokens(value) {
 		spans = append(spans, matchSpan{match.Start, match.End})
 	}
