@@ -197,6 +197,7 @@ func scanKeyValues(text string) []matchSpan {
 			continue
 		}
 		if p, end := separatorValue(text, sep); end > p {
+			end = extendEarlyClose(text, p, end)
 			spans = append(spans, matchSpan{p, end})
 			consumed = end
 		}
