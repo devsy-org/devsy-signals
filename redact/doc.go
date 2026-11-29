@@ -69,8 +69,29 @@
 //
 // # Token shapes
 //
-// A hand-written scanner finds GitHub tokens, JWTs, AWS access key ids and
-// Bearer or Basic header values with no registry.
+// A hand-written scanner finds GitHub tokens, JWTs, AWS access key ids,
+// private key blocks and Bearer or Basic header values with no registry.
+// A private key block runs from a BEGIN line to an END line. The labels are
+// matched anywhere in a line, not only at its start, as the text scanner
+// matches every other shape: text before BEGIN on its line is kept, and text
+// after END on its line is kept. A marker is four or more dashes, optional
+// spaces or tabs, BEGIN or END in any case, spaces or tabs, a label, optional
+// spaces or tabs and four or more dashes. A BEGIN label opens a block when it
+// holds the words PRIVATE KEY, in any number of words of any length (RSA
+// PRIVATE KEY, SSH2 ENCRYPTED PRIVATE KEY, PGP PRIVATE KEY BLOCK, FOO PRIVATE
+// KEY and so on). Labels are compared with ASCII case ignored and each run of
+// spaces or tabs counted as one space. A label may not cross a line break and
+// is at most 64 KiB. The block ends at the first END line whose label is the same label as
+// that of its BEGIN line. An END line with another label is
+// body and is masked. A BEGIN line inside a block is body too; it does not
+// restart the block, so an inner pair of lines is masked with the rest.
+// Everything between the two lines is body, including the armor headers
+// (Version:, Comment:), the blank line and the = checksum line of a PGP block.
+// PGP PUBLIC KEY BLOCK, PGP SIGNATURE, PGP MESSAGE, any other armor, public
+// keys and certificates are not masked. Redact masks a block, from BEGIN
+// through END, as one mask; a block with no END line is masked to the end of
+// the text.
+//
 // # Known limits
 //
 // These inputs are not masked or not matched today. Each entry names the input and
@@ -81,6 +102,9 @@
 //     (`hunter2&amp;&lt;x` for `hunter2&<x`), not as a plain-text JSON escape
 //     other than Go's own `\u0026` and `\u003c` (`\u0068unter2`), not as a decimal
 //     byte list (`104,117,110`) and not as base64 of base64.
+//   - age and PuTTY keys. `AGE-SECRET-KEY-1...` lines and the body lines of a
+//     `PuTTY-User-Key-File-3` file (`Private-Lines: 1` and the lines after it) are
+//     not masked in any entry point; only BEGIN ... PRIVATE KEY blocks are.
 //   - Registered value build cost. Building a Redactor from 2,000 values of 200 random
 //     bytes allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s on Go
 //     1.23.12 (largest of five runs, measured again at the head of this text,
