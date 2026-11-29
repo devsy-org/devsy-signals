@@ -98,6 +98,24 @@ func TestFormatCredentialsAndNil(t *testing.T) {
 	}
 }
 
+func TestRedactFieldCredentialNames(t *testing.T) {
+	t.Parallel()
+	r := New(Options{Values: []string{testBearer}, Mask: testProviderMask})
+	for _, key := range []string{
+		"authorization", "PROXY-Authorization", "Cookie", "sEt-CookiE", "Cookie2", "Set-Cookie2",
+	} {
+		if got := r.RedactField(key, testBearerValue); got != testProviderMask {
+			t.Fatalf("credential field %q: got %q", key, got)
+		}
+		if got := r.RedactField(key, ""); got != testProviderMask {
+			t.Fatalf("empty credential field %q: got %q", key, got)
+		}
+	}
+	if got := r.RedactField("X-Authorization", testBearerValue); got != testProviderMask {
+		t.Fatalf("ordinary field did not mask its registered value: %q", got)
+	}
+}
+
 func BenchmarkRedactSharedPrefix(b *testing.B) {
 	for _, size := range []struct {
 		name string

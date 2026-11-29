@@ -89,6 +89,9 @@ func Combine(redactors ...*Redactor) *Redactor {
 }
 
 func (r *Redactor) Redact(value string) string {
+	if result, ok := r.redactJSON(value); ok {
+		return result
+	}
 	return r.redactText(value)
 }
 
@@ -96,6 +99,13 @@ func (r *Redactor) Redact(value string) string {
 // masked whole.
 func IsCredentialKey(key string) bool {
 	return credentialKey(key)
+}
+
+func (r *Redactor) RedactField(key, value string) string {
+	if IsCredentialKey(key) {
+		return r.Mask()
+	}
+	return r.sanitizeString(value)
 }
 
 func (r *Redactor) ContainsValue(value string) bool {
