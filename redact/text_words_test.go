@@ -4,6 +4,8 @@ import (
 	"testing"
 )
 
+const tokenMasked = tokenWord + " ***"
+
 type wordCase struct {
 	name, input, want string
 }
@@ -19,6 +21,48 @@ func runWordCases(t *testing.T, cases []wordCase) {
 			}
 		})
 	}
+}
+
+func TestSecretSetValueIsMasked(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{
+			"space form",
+			"devsy secret set X --value hunter2xyz-UNREG",
+			"devsy secret set X --value ***",
+		},
+		{
+			"equals form",
+			"devsy secret set X --value=hunter2xyz-UNREG",
+			"devsy secret set X --value=***",
+		},
+		{
+			"pro command",
+			"devsy pro secret set X --value hunter2xyz-UNREG",
+			"devsy pro secret set X --value ***",
+		},
+		{"quoted value", "devsy secret set X --value 'a b c'", "devsy secret set X --value ***"},
+		{
+			"case and blanks",
+			"Secret  Set X --value hunter2xyz-UNREG --global",
+			"Secret  Set X --value *** --global",
+		},
+		{
+			"flag before value",
+			"devsy secret set --global X --value hunter2xyz-UNREG",
+			"devsy secret set --global X --value ***",
+		},
+		{
+			"two flags",
+			"secret set A --value one-v1 --value=two-v2",
+			"secret set A --value *** --value=***",
+		},
+		{
+			"second line only",
+			"secret set A\nother --value keep-me",
+			"secret set A\nother --value keep-me",
+		},
+	})
 }
 
 func TestSecretSetRuleStaysScoped(t *testing.T) {
@@ -50,5 +94,99 @@ func TestSecretSetRuleStaysScoped(t *testing.T) {
 			"devsy secret set X hunter2xyz-UNREG",
 		},
 		{"prose", "retry secret set or use env delete", "retry secret set or use env delete"},
+	})
+}
+
+func TestTokenWordValueIsMasked(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{"plain", "token hunter2xyz-UNREG", tokenMasked},
+		{"capitalized", "Token hunter2xyz-UNREG", "Token ***"},
+		{"upper", "TOKEN hunter2xyz-UNREG", "TOKEN ***"},
+		{"in a sentence", "the token abc12345678 was issued", "the token *** was issued"},
+		{"eight bytes", "token abcdefg1", tokenMasked},
+		{"tab", "token\thunter2xyz-UNREG", "token\t***"},
+		{"stops at quote", "say 'token abc12345678' now", "say 'token ***' now"},
+		{"stops at comma", "token abc12345678, next", "token ***, next"},
+		{"after a rejected candidate", "token token hunter2xyz", "token token ***"},
+		{"double quoted", "token \"canary-aaaa1111\" tail", "token \"***\" tail"},
+		{"single quoted", "token 'canary-aaaa1111' tail", "token '***' tail"},
+		{"quoted with blank", "token \"canary aaaa1111\"", "token \"***\""},
+		{"id with letter", "token abc12345", tokenMasked},
+		{"date lookalike without separator", "token 20241125abc", tokenMasked},
+		{"not a full timestamp", "token 2024T10:00:00Z", tokenMasked},
+	})
+}
+
+func TestTokenWordRuleKeepsProse(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{"short", "token abc", "token abc"},
+		{"seven bytes with digit", "token abc1234", "token abc1234"},
+		{"no digit", "token provider", "token provider"},
+		{"long without digit", "token providers-and-more", "token providers-and-more"},
+		{"prose", "host token lookup failed", "host token lookup failed"},
+		{"plural", "tokens abcdefgh1", "tokens abcdefgh1"},
+		{"prefixed word", "access_token abcdefgh1", "access_token abcdefgh1"},
+		{"suffixed word", "tokenizer abcdefgh1", "tokenizer abcdefgh1"},
+		{"no blank", "token:", "token:"},
+		{"nothing after", tokenWord, tokenWord},
+		{"unclosed quote", "token \"canary-aaaa1111", "token \"canary-aaaa1111"},
+		{"quoted digits only", "token \"12345678\"", "token \"12345678\""},
+		{"quoted date", "token \"2024-11-25T10:00:00Z\"", "token \"2024-11-25T10:00:00Z\""},
+		{"quoted short", "token \"ab12\"", "token \"ab12\""},
+		{"empty quotes", "token \"\" tail", "token \"\" tail"},
+		{"comma then value", "token,canary-aaaa1111", "token,canary-aaaa1111"},
+		{
+			"timestamp",
+			"Refreshed token 2024-11-25T10:00:00Z ok",
+			"Refreshed token 2024-11-25T10:00:00Z ok",
+		},
+		{"date with slash", "token 2024/11/25-abc ok", "token 2024/11/25-abc ok"},
+		{
+			"digits only",
+			"Invalid token 12345678 at position 3",
+			"Invalid token 12345678 at position 3",
+		},
+		{"large number", "prompt token 15000000 total", "prompt token 15000000 total"},
+		{"letters only", "token abcdefghij", "token abcdefghij"},
+		{"already masked", tokenMasked, tokenMasked},
+	})
+}
+
+func TestFlagWordsMaskTheirValue(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{"pass", "run --pass hunter2xyz-UNREG --user bob", "run --pass *** --user bob"},
+		{"pwd", "run --pwd hunter2xyz-UNREG --user bob", "run --pwd *** --user bob"},
+		{"upper case", "run --PASS hunter2xyz-UNREG", "run --PASS ***"},
+		{"pass equals", "run --pass=hunter2xyz-UNREG --user bob", "run --pass=*** --user bob"},
+		{"pwd equals", "run --pwd=hunter2xyz-UNREG --user bob", "run --pwd=*** --user bob"},
+		{"quoted equals", "run --pwd='a b' tail", "run --pwd=*** tail"},
+		{"short password flag", "run --passwd hunter2xyz-UNREG", "run --passwd ***"},
+		{"password", "run --password hunter2xyz-UNREG", "run --password ***"},
+		{
+			"password equals",
+			"run --password=placeholder-value --user bob",
+			"run --password=*** --user bob",
+		},
+		{"password file", "run --password-file /etc/x", "run --password-file ***"},
+	})
+}
+
+func TestFlagWordsAreWholeWords(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{"pass through", "run --pass-through hunter2xyz1", "run --pass-through hunter2xyz1"},
+		{"passthrough", "run --passthrough hunter2xyz1", "run --passthrough hunter2xyz1"},
+		{"compass", "run --compass north-12", "run --compass north-12"},
+		{"next flag", "run --pass --verbose", "run --pass --verbose"},
+		{"no value", "run --pwd", "run --pwd"},
+		{"equals without value", "run --pwd= tail", "run --pwd= tail"},
+		{"single dash", "run -pass hunter2xyz1", "run -pass ***"},
+		{"port flag", "ssh -p 2222 host", "ssh -p 2222 host"},
+		{"parents flag", "mkdir -p a/b", "mkdir -p a/b"},
+		{"password key stays", "pwd=/home/user", "pwd=/home/user"},
+		{"pass key stays", "pass: ok", "pass: ok"},
 	})
 }

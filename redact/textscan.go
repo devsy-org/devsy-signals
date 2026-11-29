@@ -19,6 +19,9 @@ func scanRuleSpans(value string, flags ruleFlags) []matchSpan {
 		}
 	}
 	spans = append(spans, scanKeyValues(value)...)
+	spans = append(spans, scanFlagValues(value)...)
+	spans = append(spans, scanSecretSetValues(value, lower)...)
+	spans = append(spans, scanTokenWordValues(value, lower)...)
 	return spans
 }
 
@@ -333,3 +336,10 @@ const (
 	basicWord  = "basic"
 	bearerWord = "bearer"
 )
+
+func bearerTokenEnd(text string, p int) int {
+	for p < len(text) && !isRegexSpace(text[p]) && !strings.ContainsRune("\"',;&", rune(text[p])) {
+		p++
+	}
+	return p
+}
