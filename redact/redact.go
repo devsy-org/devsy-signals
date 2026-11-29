@@ -4,10 +4,12 @@ import "strings"
 
 const defaultMask = "***"
 
-// Options configures New. Values are registered from one byte.
+// Options configures New. Values are registered from one byte. Environment
+// entries register the value of a credential-named variable.
 type Options struct {
-	Values []string
-	Mask   string
+	Values      []string
+	Environment []string
+	Mask        string
 }
 
 type Redactor struct {
@@ -23,10 +25,11 @@ func New(opts Options) *Redactor {
 		mask = defaultMask
 	}
 	collector := valueCollector{
-		values: make([]string, 0, len(opts.Values)),
+		values: make([]string, 0, len(opts.Values)+len(opts.Environment)),
 		seen:   make(map[string]struct{}),
 	}
 	collector.explicit(opts.Values)
+	collector.environment(opts.Environment)
 	return newRedactor(collector.values, mask)
 }
 
@@ -50,6 +53,38 @@ func (c *valueCollector) explicit(values []string) {
 	for _, value := range values {
 		c.add(value, 1)
 	}
+}
+
+func FromEntries(entries []string) *Redactor {
+	collector := valueCollector{
+		values: make([]string, 0, len(entries)),
+		seen:   make(map[string]struct{}),
+	}
+	collector.allEnvironment(entries)
+	return newRedactor(collector.values, defaultMask)
+}
+
+// Combine merges the registered values of the redactors. The result keeps
+// their mask when every non-nil input uses the same one, and the default mask
+// otherwise.
+func Combine(redactors ...*Redactor) *Redactor {
+	var values []string
+	mask, seen, same := "", false, true
+	for _, redactor := range redactors {
+		if redactor == nil {
+			continue
+		}
+		values = append(values, redactor.values...)
+		if seen && redactor.Mask() != mask {
+			same = false
+		}
+		mask, seen = redactor.Mask(), true
+	}
+	opts := Options{Values: values}
+	if same {
+		opts.Mask = mask
+	}
+	return New(opts)
 }
 
 func (r *Redactor) Redact(value string) string {

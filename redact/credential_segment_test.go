@@ -51,3 +51,18 @@ func TestSegmentWordIsOneWordInTheTable(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvironmentNamesFollowTheSegmentRule(t *testing.T) {
+	t.Parallel()
+	r := New(Options{Environment: []string{
+		"HTTPS_KEEPALIVE_SECONDS=360000", "httpsKeepAlive=1234567", "WIFI_PSK=fake-psk-value-9",
+	}})
+	if got := r.Redact(
+		"timeout 360000 ms and 1234567 left",
+	); got != "timeout 360000 ms and 1234567 left" {
+		t.Errorf("ordinary values were masked: %q", got)
+	}
+	if got := r.Redact("key fake-psk-value-9 end"); got != "key *** end" {
+		t.Errorf("psk value not masked: %q", got)
+	}
+}

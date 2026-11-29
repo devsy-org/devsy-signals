@@ -56,6 +56,34 @@ func TestRedactValuesAndOverlap(t *testing.T) {
 	}
 }
 
+func TestEnvironmentAndExplicitPolicy(t *testing.T) {
+	t.Parallel()
+	opts := Options{
+		Values: []string{testShortSecret, "whole-secret\nline-secret\nxyz"},
+		Environment: []string{
+			"PATH=/usr/local/bin", "API_TOKEN=canary-token", "COMMAND=secret-command", "AUTH=q",
+		},
+		Mask: testProviderMask,
+	}
+	r := New(opts)
+	opts.Values[0] = testOrdinary
+	opts.Environment[1] = "API_TOKEN=changed"
+	input := "abc xyz whole-secret\nline-secret\nxyz /usr/local/bin canary-token secret-command q"
+	want := "[REDACTED] xyz [REDACTED] /usr/local/bin [REDACTED] secret-command q"
+	if got := r.Redact(input); got != want {
+		t.Fatalf("Redact = %q, want %q", got, want)
+	}
+}
+
+func TestEntriesAndCombine(t *testing.T) {
+	t.Parallel()
+	r := Combine(FromEntries([]string{"A=alpha=secret", "empty=", "invalid"}), nil,
+		New(Options{Values: []string{"beta-secret"}, Mask: testProviderMask}))
+	if got := r.Redact("alpha=secret beta-secret"); got != "*** ***" {
+		t.Fatalf("combined Redact = %q", got)
+	}
+}
+
 func BenchmarkRedactSharedPrefix(b *testing.B) {
 	for _, size := range []struct {
 		name string

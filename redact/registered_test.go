@@ -74,6 +74,60 @@ func TestRedactRegisteredMasksOnlyRegisteredValues(t *testing.T) {
 	}
 }
 
+func TestRedactRegisteredEncodedAndSeparatorForms(t *testing.T) {
+	t.Parallel()
+	htmlForm := "<a&b>\"c"
+	tests := []struct {
+		name, input, want string
+		options           Options
+	}{
+		{
+			name:    "carriage return inside a value",
+			options: Options{Values: []string{"first\rsecond"}},
+			input:   "x first\rsecond y",
+			want:    maskedMiddle,
+		},
+		{
+			name:    "carriage return line feed inside a value",
+			options: Options{Values: []string{"first\r\nsecond"}},
+			input:   "x first\r\nsecond y",
+			want:    maskedMiddle,
+		},
+		{
+			name:    "encoder form with html escaping",
+			options: Options{Values: []string{htmlForm}},
+			input:   `{"k":"\u003ca\u0026b\u003e\"c"}`,
+			want:    `{"k":"***"}`,
+		},
+		{
+			name:    "encoder form without html escaping",
+			options: Options{Values: []string{htmlForm}},
+			input:   `{"k":"<a&b>\"c"}`,
+			want:    `{"k":"***"}`,
+		},
+		{
+			name:    "go quoted form",
+			options: Options{Values: []string{"tab\there"}},
+			input:   `fmt: "tab\there" raw: tab` + "\t" + `here`,
+			want:    `fmt: "***" raw: ***`,
+		},
+		{
+			name:    "sensitive environment entry",
+			options: Options{Environment: []string{"SERVICE_TOKEN=env-secret", "PLAIN=env-public"}},
+			input:   "env-secret env-public",
+			want:    "*** env-public",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := New(tt.options).redactRegistered(tt.input); got != tt.want {
+				t.Fatalf("redactRegistered(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
 func allocatedBytes(run func()) uint64 {
 	var before, after runtime.MemStats
 	runtime.GC()
