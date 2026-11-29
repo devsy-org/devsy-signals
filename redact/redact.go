@@ -62,13 +62,27 @@ func IsCredentialKey(key string) bool {
 	return credentialKey(key)
 }
 
+func (r *Redactor) ContainsValue(value string) bool {
+	if r == nil || r.matcher == nil {
+		return false
+	}
+	scan := r.matcher.start()
+	for i := range len(value) {
+		scan = r.matcher.advance(scan, value[i])
+		if scan.longest() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func newRedactor(values []string, mask string) *Redactor {
 	r := &Redactor{values: values, mask: mask}
 	if len(values) == 0 {
 		return r
 	}
-	patterns := values
-	r.matcher = newByteMatcher(patterns)
+	patterns, folded := foldedPatternSet(values)
+	r.matcher = newByteMatcher(patterns, folded)
 	for _, pattern := range patterns {
 		r.maxLength = max(r.maxLength, len(pattern))
 	}

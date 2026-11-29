@@ -1,12 +1,78 @@
 package redact
 
 import (
+	"math/rand"
 	"runtime"
 	"strings"
 	"testing"
 )
 
 const maskedMiddle = "x *** y"
+
+func TestRedactRegisteredMasksOnlyRegisteredValues(t *testing.T) {
+	t.Parallel()
+	multiline := "{\"Cookie\":\"x-secret\"}\nsecret-tail"
+	escapedHeader := "\"\\\"Authorization: Bearer x\\\"\""
+	tests := []struct {
+		name, input, want string
+		values            []string
+	}{
+		{
+			name:   "multi-record value next to another registered value",
+			values: []string{"other-secret", multiline},
+			input:  "public head\nother-secret\n" + multiline + "\npublic tail",
+			want:   "public head\n***\n***\npublic tail",
+		},
+		{
+			name:   "carriage return separated value",
+			values: []string{"other-secret", multiline},
+			input:  "head\rother-secret\r" + "{\"Cookie\":\"x-secret\"}\nsecret-tail" + "\rtail",
+			want:   "head\r***\r***\rtail",
+		},
+		{
+			name:   "value containing an escaped header string",
+			values: []string{escapedHeader},
+			input:  escapedHeader + "\n secret-tail",
+			want:   "***\n secret-tail",
+		},
+		{
+			name:   "json escaped form of a registered value",
+			values: []string{"a\"b"},
+			input:  "{\"k\":\"a\\\"b\"} a\"b",
+			want:   "{\"k\":\"***\"} ***",
+		},
+		{
+			name:   "text patterns are not applied",
+			values: []string{"registered-value"},
+			input:  testCredentialURL() + " Authorization: Bearer abc",
+			want:   testCredentialURL() + " Authorization: Bearer abc",
+		},
+		{
+			name:   "overlapping values share one mask",
+			values: []string{"abcd", "cdef"},
+			input:  "x abcdef y",
+			want:   maskedMiddle,
+		},
+		{
+			name:   "no registered values",
+			values: nil,
+			input:  "plain text",
+			want:   "plain text",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := New(Options{Values: tt.values}).redactRegistered(tt.input); got != tt.want {
+				t.Fatalf("redactRegistered(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+	var nilRedactor *Redactor
+	if got := nilRedactor.redactRegistered("value"); got != "value" {
+		t.Fatalf("nil redactor changed the value to %q", got)
+	}
+}
 
 func allocatedBytes(run func()) uint64 {
 	var before, after runtime.MemStats
@@ -75,6 +141,14 @@ func TestRedactRegisteredDenseInputsStayBounded(t *testing.T) {
 	}
 }
 
+func TestRedactRegisteredRawAndEscapedFormsShareOneMask(t *testing.T) {
+	t.Parallel()
+	got := New(Options{Values: []string{"\""}}).redactRegistered(`x \" y`)
+	if got != maskedMiddle {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestRedactRegisteredLongSpanAbsorbsEarlierGroups(t *testing.T) {
 	t.Parallel()
 	got := New(Options{Values: []string{"b", "xxabcdexx", "d"}}).redactRegistered("1 xxabcdexx 2")
@@ -114,5 +188,81 @@ func BenchmarkRedactRegisteredLongUnmatchedValue(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		redactor.redactRegistered(input)
+	}
+}
+
+func TestRedactRegisteredEachEncodingPathMatches(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, value, input string
+	}{
+		{"go quoting only", "\x1b", `\x1b`},
+		{"json escaping only", "\x1b", `\u001b`},
+		{"html escaping", "<", `\u003c`},
+		{"unicode separator", "\u2028", `\u2028`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := New(Options{Values: []string{tt.value}}).redactRegistered("x " + tt.input + " y")
+			if got != maskedMiddle {
+				t.Fatalf("got %q", got)
+			}
+		})
+	}
+}
+
+func naiveCoverage(values []string, input string) []bool {
+	covered := make([]bool, len(input))
+	for _, value := range values {
+		for start := 0; start+len(value) <= len(input); start++ {
+			if input[start:start+len(value)] == value {
+				for i := start; i < start+len(value); i++ {
+					covered[i] = true
+				}
+			}
+		}
+	}
+	return covered
+}
+
+func naiveRegistered(values []string, input string) string {
+	covered := naiveCoverage(patternSet(values), input)
+	var out strings.Builder
+	for i := 0; i < len(input); i++ {
+		if !covered[i] {
+			out.WriteByte(input[i])
+			continue
+		}
+		for i < len(input) && covered[i] {
+			i++
+		}
+		i--
+		out.WriteString(defaultMask)
+	}
+	return out.String()
+}
+
+func TestRedactRegisteredMatchesANaiveReference(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewSource(7)) //nolint:gosec // deterministic test data
+	const alphabet = "ab\\\"\n"
+	build := func(length int) string {
+		var text strings.Builder
+		for range length {
+			text.WriteByte(alphabet[random.Intn(len(alphabet))])
+		}
+		return text.String()
+	}
+	for range 3000 {
+		values := make([]string, 1+random.Intn(4))
+		for i := range values {
+			values[i] = build(1 + random.Intn(5))
+		}
+		input := build(random.Intn(40))
+		want := naiveRegistered(values, input)
+		if got := New(Options{Values: values}).redactRegistered(input); got != want {
+			t.Fatalf("values %q input %q: got %q, want %q", values, input, got, want)
+		}
 	}
 }

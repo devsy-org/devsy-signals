@@ -22,4 +22,25 @@
 // jumpskip. PRE_SHARED_KEY is an ordinary word: preSharedKey and preshared-key
 // match. The other words match anywhere in the name, so ssh_keygen and
 // sshKeyPath are masked with ssh_key_data and SSH_KEY_PASSPHRASE, which must be.
+//
+// # Known limits
+//
+// These inputs are not masked or not matched today. Each entry names the input and
+// the entry points it affects; remove an entry when its follow-up lands.
+//
+//   - Registered values. A registered value is matched as itself, quoted,
+//     JSON-escaped and as base64 once, but not as HTML-escaped text
+//     (`hunter2&amp;&lt;x` for `hunter2&<x`), not as a plain-text JSON escape
+//     other than Go's own `\u0026` and `\u003c` (`\u0068unter2`), not as a decimal
+//     byte list (`104,117,110`) and not as base64 of base64.
+//   - Registered value build cost. Building a Redactor from 2,000 values of 200 random
+//     bytes allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s on Go
+//     1.23.12 (largest of five runs, measured again at the head of this text,
+//     load about 4); the memory it keeps was not measured. New does not refuse a
+//     large registry, so the caller must bound it. A cap on total registered bytes
+//     needs a choice between failing New and dropping values, so it is not built.
+//   - Percent matcher overlap. The matcher for mixed-case percent escapes enumerates
+//     overlapping outputs. Measured on a 192 KiB mixed-case percent input, 64, 256 and
+//     1,024 nested slash registrations took 20, 64 and 216 ms, so cost grows linearly
+//     with the number of registrations.
 package redact
