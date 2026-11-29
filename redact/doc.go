@@ -67,6 +67,10 @@
 // -p is deliberately not masked: it is a port in ssh and docker and a parents
 // option in mkdir.
 //
+// # Token shapes
+//
+// A hand-written scanner finds GitHub tokens, JWTs, AWS access key ids and
+// Bearer or Basic header values with no registry.
 // # Known limits
 //
 // These inputs are not masked or not matched today. Each entry names the input and
