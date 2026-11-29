@@ -111,6 +111,16 @@
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
 //
+// A member masker masks the value under any credential-word key in
+// JSON-looking text, byte by byte:
+// strings, escapes, nested arrays and objects, and bare values. A key is read
+// with its JSON escapes decoded (\u0070assword is password), by the same
+// decoder that the scan of fragments uses, so a name masks however it is
+// spelled and wherever its value sits. It holds at most 2*384+2 bytes and
+// never a line, and a key is not a candidate when its decoded name is over 64
+// bytes, or its raw form is over 64 bytes without an escape and over
+// 384 with one.
+//
 // # Budgets
 //
 // SanitizeJSON reads at most 256 KiB. Input over that size, a document with
