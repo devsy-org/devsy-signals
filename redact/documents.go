@@ -169,7 +169,8 @@ func keepUncoveredDocuments(docs []docSpan, spans []matchSpan) []docSpan {
 	kept := docs[:0]
 	covered, previousEnd := 0, 0
 	for _, doc := range docs {
-		for len(spans) != 0 && spans[0].start < doc.start {
+		// A span that starts at the first byte of a document covers it.
+		for len(spans) != 0 && spans[0].start <= doc.start {
 			if spans[0].start >= previousEnd {
 				covered = max(covered, spans[0].end)
 			}
