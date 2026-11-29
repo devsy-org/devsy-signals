@@ -309,3 +309,19 @@ func pemBlock(text string, i int) (matchSpan, bool) {
 	}
 	return matchSpan{begun.start, end}, true
 }
+
+// pemOpenIn reports a private key BEGIN marker in text that no END marker of
+// the same label closes, and its label. A BEGIN inside a block is body.
+func pemOpenIn(text string) (string, bool) {
+	for from := 0; ; {
+		begun, ok := pemBeginFrom(text, from)
+		if !ok {
+			return "", false
+		}
+		end, closed := pemEndFrom(text, begun.bodyStart, begun.label)
+		if !closed {
+			return begun.label, true
+		}
+		from = end
+	}
+}

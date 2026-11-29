@@ -144,5 +144,8 @@ func (r *Redactor) Mask() string {
 
 func (r *Redactor) redactText(value string) string {
 	value = applySpans(value, r.textSpans(value), r.Mask())
+	if r.matchesString(value) {
+		return r.Mask()
+	}
 	return value
 }

@@ -15,3 +15,17 @@ func TestDecodedOrdinaryKeysKeepTheirValues(t *testing.T) {
 		t.Fatalf("decoded noncredential keys lost their values: %q", output)
 	}
 }
+
+func TestLiteralRegistrationProtectsNestedJSONStrings(t *testing.T) {
+	t.Parallel()
+	const fragment = `{ "credential" : "private-json-string" }`
+	r := New(Options{Values: []string{fragment}})
+	input, err := json.Marshal(map[string]string{"nested": fragment, "note": "public"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.Redact(string(input))
+	if got != `{"nested":"***","note":"public"}` {
+		t.Fatalf("JSON-encoded registered string was not masked: %s", got)
+	}
+}

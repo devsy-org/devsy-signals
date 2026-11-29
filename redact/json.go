@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -9,8 +10,63 @@ import (
 )
 
 func (r *Redactor) redactJSON(text string) (string, bool) {
-	_, encoded, valid := r.sanitizeDocument(text, true)
+	value, encoded, valid := r.sanitizeDocument(text, true)
+	if valid && text != encoded && utf8.ValidString(text) && !r.ContainsValue(text) {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if sameJSONValue(decoder, value) {
+			return text, true
+		}
+	}
 	return encoded, valid
+}
+
+func sameJSONValue(decoder *json.Decoder, value any) bool {
+	token, err := decoder.Token()
+	if err != nil {
+		return false
+	}
+	switch token {
+	case json.Delim('{'):
+		object, ok := value.(map[string]any)
+		return ok && sameJSONObject(decoder, object)
+	case json.Delim('['):
+		array, ok := value.([]any)
+		return ok && sameJSONArray(decoder, array)
+	default:
+		return token == value
+	}
+}
+
+func sameJSONObject(decoder *json.Decoder, object map[string]any) bool {
+	seen := make(map[string]bool, len(object))
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || seen[key] {
+			return false
+		}
+		child, exists := object[key]
+		if !exists || !sameJSONValue(decoder, child) {
+			return false
+		}
+		seen[key] = true
+	}
+	return len(seen) == len(object) && closeJSONValue(decoder, '}')
+}
+
+func sameJSONArray(decoder *json.Decoder, array []any) bool {
+	for _, child := range array {
+		if !decoder.More() || !sameJSONValue(decoder, child) {
+			return false
+		}
+	}
+	return closeJSONValue(decoder, ']')
+}
+
+func closeJSONValue(decoder *json.Decoder, end json.Delim) bool {
+	token, err := decoder.Token()
+	return err == nil && token == end
 }
 
 // Limits on the rendered output of one document.
@@ -49,6 +105,12 @@ func (r *Redactor) sanitizeDocument(text string, encode bool) (any, string, bool
 		return nil, "", false
 	}
 	s := &jsonSanitizer{r: r, left: sanitizeJSONRendered}
+	preflight := s.left
+	text = s.maskPEMStrings(text)
+	if s.over() {
+		return sanitizeJSONOverRender, sanitizeJSONOverRenderJSON, true
+	}
+	s.left = preflight
 	value, ok := r.decodeSafe(text)
 	if !ok {
 		return r.fallbackDocument(encode)
@@ -58,10 +120,21 @@ func (r *Redactor) sanitizeDocument(text string, encode bool) (any, string, bool
 		return sanitizeJSONOverRender, sanitizeJSONOverRenderJSON, true
 	}
 	result, err := json.Marshal(value)
-	if err != nil || r.ContainsValue(string(result)) {
+	if err != nil || r.ContainsValue(string(result)) ||
+		r.unsafeUnescapedJSON(value, string(result), r.ContainsValue) {
 		return r.fallbackDocument(encode)
 	}
 	return value, string(result), true
+}
+
+func (r *Redactor) unsafeUnescapedJSON(value any, encoded string, matches func(string) bool) bool {
+	if r == nil || r.matcher == nil || !strings.Contains(encoded, `\u00`) {
+		return false
+	}
+	var rendered bytes.Buffer
+	encoder := json.NewEncoder(&rendered)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value) != nil || matches(strings.TrimSuffix(rendered.String(), "\n"))
 }
 
 func (r *Redactor) maskJSON(encode bool) string {
@@ -79,13 +152,16 @@ func (r *Redactor) jsonMask() string {
 // decodeSafe decodes text and reports false when a registered value would
 // cross its tokens or hide in an escape.
 func (r *Redactor) decodeSafe(text string) (any, bool) {
+	if r.literalCrossesJSONValues(text) {
+		return nil, false
+	}
 	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.UseNumber()
 	var value any
 	if decoder.Decode(&value) != nil {
 		return nil, false
 	}
-	return value, true
+	return value, !r.unsafeUnescapedJSON(value, text, r.literalCrossesJSONValues)
 }
 
 // jsonSanitizer holds what is left of the output budget of one SanitizeJSON
@@ -230,6 +306,59 @@ func needsEscaping(value string) bool {
 		}
 	}
 	return false
+}
+
+func (r *Redactor) literalCrossesJSONValues(text string) bool {
+	lengths := r.matchLengths(text, len(text))
+	if len(lengths) == 0 {
+		return false
+	}
+	index, crossed := nextMatch(lengths, 0), false
+	walkJSONTokens(text, func(start, end int) bool {
+		if index >= len(lengths) {
+			return false
+		}
+		if index >= end {
+			return true
+		}
+		if !r.masksToken(text[start:end]) {
+			crossed = true
+			return false
+		}
+		if index = matchesWithinToken(lengths, index, start, end); index < 0 {
+			crossed = true
+		}
+		return !crossed
+	})
+	return crossed
+}
+
+func (r *Redactor) masksToken(token string) bool {
+	switch token[0] {
+	case '{', '}', '[', ']':
+		return false
+	case '"':
+		return r.matchesString(jsonTokenString(token))
+	default:
+		return true
+	}
+}
+
+func matchesWithinToken(lengths []int, index, start, end int) int {
+	for index < end && index < len(lengths) {
+		if index < start || index+lengths[index] > end {
+			return -1
+		}
+		index = nextMatch(lengths, index+1)
+	}
+	return index
+}
+
+func nextMatch(lengths []int, index int) int {
+	for index < len(lengths) && lengths[index] == 0 {
+		index++
+	}
+	return index
 }
 
 func (s *jsonSanitizer) array(values []any) []any {
