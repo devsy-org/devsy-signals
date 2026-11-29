@@ -1,4 +1,4 @@
-// Package redact masks credentials in log text.
+// Package redact masks credentials in log text and JSON documents.
 //
 // # Threat model
 //
