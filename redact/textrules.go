@@ -15,6 +15,9 @@ func (r *Redactor) textSpans(value string) []matchSpan {
 		flags = ruleFlags{folded: r.foldedHeaders}
 	}
 	spans = append(spans, scanRuleSpans(value, flags)...)
+	for _, match := range scanTokens(value) {
+		spans = append(spans, matchSpan{match.Start, match.End})
+	}
 	slices.SortFunc(spans, func(a, b matchSpan) int { return a.start - b.start })
 	return spans
 }
