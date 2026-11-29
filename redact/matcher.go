@@ -1,14 +1,41 @@
 package redact
 
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
 type byteMatcher struct {
 	forward *automaton
 	reverse *automaton
+	// fold finds percent-encoded forms written with mixed-case escapes. It is
+	// nil when no registered value has a percent-encoded form.
+	fold *foldMatcher
 }
 
-func newByteMatcher(values []string) *byteMatcher {
+func escapedForms(value string) []string {
+	forms := []string{strconv.Quote(value), strconv.QuoteToASCII(value)}
+	for _, escapeHTML := range []bool{true, false} {
+		var buffer bytes.Buffer
+		encoder := json.NewEncoder(&buffer)
+		encoder.SetEscapeHTML(escapeHTML)
+		if encoder.Encode(value) == nil {
+			forms = append(forms, strings.TrimSuffix(buffer.String(), "\n"))
+		}
+	}
+	for i, form := range forms {
+		forms[i] = form[1 : len(form)-1]
+	}
+	return forms
+}
+
+func newByteMatcher(values []string, folded foldedSet) *byteMatcher {
 	return &byteMatcher{
 		forward: newAutomaton(values, false),
 		reverse: newAutomaton(values, true),
+		fold:    newFoldMatcher(values, folded),
 	}
 }
 
@@ -49,6 +76,9 @@ func matchLengthsWith(matcher *byteMatcher, value string, cut int) []int {
 			lengths = recordMatchLength(lengths, index, int(longest))
 		}
 	}
+	if matcher.fold != nil {
+		lengths = matcher.fold.addLengths(lengths, value, cut)
+	}
 	return lengths
 }
 
@@ -59,3 +89,37 @@ func recordMatchLength(lengths []int, index, length int) []int {
 	lengths[index] = max(lengths[index], length)
 	return lengths
 }
+
+// matchScan is the position of a forward scan in both automata, with the two
+// lengths the callers ask for kept beside it. A zero matchScan has not started.
+type matchScan struct {
+	exact   uint32
+	fold    foldState
+	started bool
+	ending  uint32
+	partial uint32
+}
+
+func (m *byteMatcher) start() matchScan {
+	return matchScan{started: true}
+}
+
+func (m *byteMatcher) advance(scan matchScan, value byte) matchScan {
+	scan.exact = m.forward.next(scan.exact, uint16(value))
+	scan.ending = m.forward.longest[scan.exact]
+	scan.partial = m.forward.proper[scan.exact]
+	if m.fold == nil {
+		return scan
+	}
+	scan.fold = m.fold.advance(scan.fold, value)
+	if scan.fold.fresh {
+		scan.ending = max(scan.ending, m.fold.root.longest[scan.fold.node])
+	}
+	foldProper := m.fold.root.proper[scan.fold.node] + uint32(scan.fold.pending)
+	scan.partial = max(scan.partial, foldProper)
+	return scan
+}
+
+// longest is the length of the longest registered form that ends at the byte
+// just read.
+func (s matchScan) longest() int { return int(s.ending) }

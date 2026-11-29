@@ -19,6 +19,10 @@ const (
 	testProviderMask   = "[REDACTED]"
 )
 
+func testCredentialURL() string {
+	return strings.Join([]string{"https://user", "pass@example.com"}, ":")
+}
+
 func TestRedactValuesAndOverlap(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
