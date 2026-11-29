@@ -19,6 +19,37 @@ type matchSpan struct{ start, end int }
 // TokenMatch is the byte range text[Start:End] of one token shape.
 type TokenMatch struct{ Start, End int }
 
+// FindTokens returns the token shapes in text, in order and without overlap, as
+// the byte ranges Redact masks for them. It returns nil when there are none.
+//
+// The shapes are: ghp_, gho_, ghs_ or ghu_ followed by 36 to 255 letters and
+// digits; github_pat_ followed by 22 to 255 letters, digits and underscores;
+// a JWT, two segments that each start with eyJ, hold at least 7 letters,
+// digits, underscores and hyphens and end at a dot, then a third segment of
+// such bytes that may be empty (eyJabcdefg.abcdefgh. is no match, the second
+// segment lacks eyJ), and ends before four or more hyphens that open a private
+// key BEGIN marker, so the key is its own match; AKIA or ASIA followed by 16
+// upper case letters and digits and then no word byte; and a PEM or PGP
+// private key block, from the dashes of its BEGIN marker to its END marker, or
+// to the end of the text when none follows.
+// Every shape but the key block starts at an ASCII word boundary, so ghp_
+// inside a longer word is no match. FindTokens scans the raw text and does not
+// decode JSON escapes: a token written with \u escapes is not found. A match is
+// cut at 255 body bytes for a GitHub token.
+//
+// Bearer and Basic values, registered values, URL userinfo and credential words
+// are not token shapes: other rules mask them and FindTokens does not report
+// them. Random-looking text with no such prefix, such as a GUID, a digest, a
+// host name or a base64 string, is never a match. A range starts on an ASCII
+// byte and ends after one or at the end of text, so it never splits a
+// multi-byte character.
+//
+// The shapes are stable across patch releases. A new shape is added only in a
+// minor release, with entries in fixtures/redact/token_shapes.json.
+func FindTokens(text string) []TokenMatch {
+	return scanTokens(text)
+}
+
 // scanTokens finds the token shapes. The Bearer and Basic values are found by
 // the text rules.
 func scanTokens(text string) []TokenMatch {

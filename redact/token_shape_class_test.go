@@ -138,3 +138,80 @@ func TestDigestChecksRejectNearMisses(t *testing.T) {
 		}
 	}
 }
+
+func TestFixtureLookalikesHaveTheShapeOfTheirClass(t *testing.T) {
+	t.Parallel()
+	shapes := classShapes()
+	checked := map[string]int{}
+	cases := loadTokenShapes(t)
+	for i := range cases {
+		c := &cases[i]
+		shape, ok := shapes[c.Class]
+		if !ok {
+			continue
+		}
+		for _, token := range shape.find.FindAllString(c.text(t), -1) {
+			checked[c.Class]++
+			if !shape.valid(token) {
+				t.Errorf("%s: %q is not a %s", c.Name, token, c.Class)
+			}
+		}
+	}
+	for class := range shapes {
+		if checked[class] == 0 {
+			t.Errorf("no %s value was checked", class)
+		}
+	}
+}
+
+// Both spellings of a ULID have a case.
+func TestFixtureHasUpperAndLowerCaseULIDs(t *testing.T) {
+	t.Parallel()
+	shape := classShapes()[classULID]
+	var upper, lower bool
+	cases := loadTokenShapes(t)
+	for i := range cases {
+		if cases[i].Class != classULID {
+			continue
+		}
+		for _, token := range shape.find.FindAllString(cases[i].text(t), -1) {
+			upper = upper || token == strings.ToUpper(token)
+			lower = lower || token == strings.ToLower(token)
+		}
+	}
+	if !upper || !lower {
+		t.Errorf("ulid cases: upper case %v, lower case %v", upper, lower)
+	}
+}
+
+func TestFixtureDigestsHaveTheirLength(t *testing.T) {
+	t.Parallel()
+	forms := map[string]*regexp.Regexp{
+		"sha256":  regexp.MustCompile(`sha256[:=]([0-9a-f]*)`),
+		"sha1":    regexp.MustCompile(`commit ([0-9a-f]*)`),
+		"md5":     regexp.MustCompile(`md5 ([0-9a-f]*)`),
+		"sha512-": regexp.MustCompile(`sha512-([A-Za-z0-9+/=]*)`),
+	}
+	want := map[string]int{"sha256": 64, "sha1": 40, "md5": 32, "sha512-": 88}
+	seen := map[string]bool{}
+	cases := loadTokenShapes(t)
+	for i := range cases {
+		c := &cases[i]
+		if c.Class != "digest" {
+			continue
+		}
+		for name, form := range forms {
+			if m := form.FindStringSubmatch(c.text(t)); m != nil {
+				seen[name] = true
+				if len(m[1]) != want[name] {
+					t.Errorf("%s: %s of %d bytes, want %d", c.Name, name, len(m[1]), want[name])
+				}
+			}
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("no %s digest was checked", name)
+		}
+	}
+}
