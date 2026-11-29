@@ -71,6 +71,12 @@
 //
 // A hand-written scanner finds GitHub tokens, JWTs, AWS access key ids,
 // private key blocks and Bearer or Basic header values with no registry.
+// FindTokens reports the byte ranges of the shapes the scanner finds, without
+// the Bearer and Basic values, which the text rules read. The ranges are the
+// ones Redact masks for the shapes, in order and without overlap. The shapes are
+// stable across patch releases; a new shape is added only in a minor release,
+// with entries in fixtures/redact/token_shapes.json.
+//
 // A private key block runs from a BEGIN line to an END line. The labels are
 // matched anywhere in a line, not only at its start, as the text scanner
 // matches every other shape: text before BEGIN on its line is kept, and text
