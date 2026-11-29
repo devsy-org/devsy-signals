@@ -2,6 +2,7 @@ package redact
 
 import (
 	"math"
+	"testing"
 	"time"
 )
 
@@ -31,6 +32,21 @@ func wallTime(run func()) time.Duration {
 	start := time.Now()
 	run()
 	return time.Since(start)
+}
+
+// requireLinearWork fails when the cost of run grows much faster than its
+// size. It compares two sizes measured back to back instead of checking an
+// absolute time, so a slow or busy machine slows both runs alike.
+func requireLinearWork(t *testing.T, c scalingCheck, run func(size int)) {
+	t.Helper()
+	if best, ok := scalingRatio(c, run); !ok {
+		if math.IsInf(best, 1) {
+			t.Fatalf("%s: a run of %d or %d bytes did not finish in %v",
+				c.name, c.small, c.big, scalingRunLimit)
+		}
+		t.Errorf("%s: cost grew %.1fx for a %.0fx larger input, limit %.0fx (best of %d)",
+			c.name, best, float64(c.big)/float64(c.small), scalingLimit(c), scalingAttempts)
+	}
 }
 
 // measureWithin times run and reports false when it has not finished in
