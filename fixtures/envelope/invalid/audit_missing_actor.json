@@ -11,7 +11,7 @@
   "host": "h_01JD8Z3K5V7Q2M4N6P8R0S1T31",
   "configVersion": "sha256:0000000000000000000000000000000000000000000000000000000000000002",
   "policyVersion": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
-  "session": "s_01JD8Z3K5V7Q2M4N6P8R0S1T32",
+  "session": "p-pool-a-k4w7q2m5ex",
   "data": {
     "server.address": "example.com",
     "server.port": 443,
