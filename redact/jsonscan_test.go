@@ -62,3 +62,30 @@ func TestJSONScannerDepthLimit(t *testing.T) {
 		t.Fatalf("status = %v, tooDeep = %v", status, scanner.tooDeep)
 	}
 }
+
+func TestRedactDocuments(t *testing.T) {
+	t.Parallel()
+	r := New(Options{})
+	for _, test := range []struct{ input, want string }{
+		{`{"a":1}{"Cookie":"x"}`, `{"a":1}{"Cookie":"***"}`},
+		{`{"a":1} then {"token":"x"} end`, `{"a":1} then {"token":"***"} end`},
+		{`[1, 2 workers] {"token":"x"}`, `[1, 2 workers] {"token":"***"}`},
+		{"[INFO] ready", "[INFO] ready"},
+		{"[10] Starting", "[10] Starting"},
+		{`{"a":1} Authorization: Bearer x`, `{"a":1} Authorization: ***`},
+		{`[{"token":"x"}, broken`, `[{"token":"***"}, broken`},
+		{strings.Repeat("[", maxScanDepth+5), defaultMask},
+	} {
+		if got := r.Redact(test.input); got != test.want {
+			t.Errorf("Redact(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestRedactDocumentsRegisteredValueAcrossDocuments(t *testing.T) {
+	t.Parallel()
+	r := New(Options{Values: []string{"}{"}})
+	if got := r.Redact(`{"a":1}{"b":2}`); got != defaultMask {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -92,6 +92,9 @@ func (r *Redactor) Redact(value string) string {
 	if result, ok := r.redactJSON(value); ok {
 		return result
 	}
+	if result, ok := r.redactDocuments(value); ok {
+		return result
+	}
 	return r.redactText(value)
 }
 

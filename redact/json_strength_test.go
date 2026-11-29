@@ -80,3 +80,18 @@ func TestObjectStopsAtTheKeyAfterTheBudgetIsSpent(t *testing.T) {
 		t.Fatalf("got %v, want the object dropped", got)
 	}
 }
+
+// A string with no mask in its output takes one probe redaction, not two: with
+// a mask over 64 KiB the largest shape allocated 63.9 MiB on Go 1.23.12 against
+// the 64 MiB bound, and must keep 10% below it.
+//
+//nolint:paralleltest // allocation is counted per process
+func TestLongMaskStringsTakeOneProbeRedaction(t *testing.T) {
+	r := New(Options{Mask: strings.Repeat("M", sanitizeJSONMaskMax+1)})
+	data := []byte(wideObject(sanitizeJSONMembers, 5, `"v"`))
+	allocated := allocatedBy(func() { r.SanitizeJSON(data) })
+	t.Logf("allocated %.1f MiB", float64(allocated)/(1<<20))
+	if limit := uint64(57 << 20); allocated > limit {
+		t.Fatalf("allocated %.1f MiB, limit %d MiB", float64(allocated)/(1<<20), limit>>20)
+	}
+}
