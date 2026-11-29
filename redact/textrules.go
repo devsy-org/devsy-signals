@@ -34,6 +34,19 @@ func (r *Redactor) registeredSpans(value string) []matchSpan {
 
 type headerMatch struct{ prefixEnd, end int }
 
+func isLetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func allDigits(text string) bool {
+	for i := range len(text) {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func applySpans(value string, spans []matchSpan, mask string) string {
 	if len(spans) == 0 {
 		return value

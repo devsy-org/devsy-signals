@@ -125,6 +125,20 @@ func TestLegacyCredentialWordsStillMatch(t *testing.T) {
 	}
 }
 
+func TestFlagWordsAreNotKeyWords(t *testing.T) {
+	t.Parallel()
+	for _, word := range []string{"pass", "pwd", "PWD", "Pass"} {
+		if credentialKey(word) || !flagWord(word) || envMinimum(word) > 0 {
+			t.Errorf("%q must be a flag word and nothing else", word)
+		}
+	}
+	for _, word := range []string{"passw", "passthrough", "compass"} {
+		if flagWord(word) {
+			t.Errorf("flagWord(%q) must be an exact match", word)
+		}
+	}
+}
+
 func TestCredentialWordsMatchGoTable(t *testing.T) {
 	t.Parallel()
 	table := readWordsFile(t)

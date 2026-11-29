@@ -67,6 +67,12 @@ func isUpperASCII(c byte) bool { return c >= 'A' && c <= 'Z' }
 
 func isLowerASCII(c byte) bool { return c >= 'a' && c <= 'z' }
 
+// flagWord matches key against the words that mark a credential only as the
+// name of a --flag, because as a variable or member name they are ordinary.
+func flagWord(key string) bool {
+	return slices.Contains(wordTable.flagKeys, normalizeKey(key))
+}
+
 func normalizeKey(key string) string {
 	var out strings.Builder
 	out.Grow(len(key))

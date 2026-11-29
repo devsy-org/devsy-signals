@@ -43,6 +43,30 @@
 // a port is not masked. An earlier version registered every value from 1 byte; the
 // longer minimums are deliberate.
 //
+// # Free text without a key
+//
+// Three rules mask a value that follows no credential key:
+//
+//   - --flag value or -flag value (one dash at the start of a word, then a
+//     letter) for any credential word, and for the flag words pass and pwd,
+//     which are listed under "flags" in the table. --pass=value and
+//     --pwd=value are masked too. A lone -p is not a flag word. As a key or a variable name those two are
+//     ordinary (PWD is the working directory).
+//   - "secret set" on a line masks the value after --value, as "--value V" or
+//     "--value=V", on that line. A --value anywhere else is left alone. The
+//     positional form "secret set NAME V" is left alone, as it
+//     also matches prose.
+//   - The word token, in any case, masks the next value when it is 8 bytes or
+//     more and holds both a letter and a digit. A value in single or double
+//     quotes on one line is masked without its quotes, by the same test on the
+//     content. A date or time stamp (four digits and a dash or slash at the
+//     start, or an RFC 3339 time) is not masked. Short, digit-only or
+//     letter-only text such as "token provider", "token 12345678" and "token
+//     2024-11-25T10:00:00Z" stays readable.
+//
+// -p is deliberately not masked: it is a port in ssh and docker and a parents
+// option in mkdir.
+//
 // # Known limits
 //
 // These inputs are not masked or not matched today. Each entry names the input and
