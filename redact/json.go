@@ -96,6 +96,16 @@ const (
 	sanitizeJSONDepth   = 256
 	sanitizeJSONFactor  = 200
 	sanitizeJSONBytes   = 64 << 20
+	// sanitizeJSONWorstBytes is the most a search over shapes, masks and
+	// registered values found (131 MiB on Go 1.23.12, 79.1 MiB on Go 1.27.4)
+	// plus 10%. The search is not exhaustive, so a call may exceed it.
+	sanitizeJSONWorstBytes = 145 << 20
+	// sanitizeJSONNestedBytes is the most a search over strings that hold
+	// documents, nested one to four levels deep, and of the largest input
+	// with masks of 63 to 65 bytes, found (292.7 MiB on Go 1.23.12, 201.3 MiB on
+	// Go 1.27.4) plus 10%, rounded up. The searches are not exhaustive, so a
+	// call may exceed it, and it is not a bound.
+	sanitizeJSONNestedBytes = 322 << 20
 	// sanitizeJSONRendered caps the rendered output of one call: the bytes
 	// json.Marshal writes, masks and escapes included.
 	sanitizeJSONRendered = 4 << 20
@@ -103,6 +113,9 @@ const (
 	// would write a longer one returns the output marker, so the cost of one
 	// call does not grow with the length of an operator's mask.
 	sanitizeJSONMaskMax = 64 << 10
+	// sanitizeJSONDirectMask is the longest mask whose strings are redacted
+	// without a check of the output size first.
+	sanitizeJSONDirectMask = 64
 
 	// sanitizeJSONOverSize replaces input over sanitizeJSONMax. It differs
 	// from the mask so a reader can tell a withheld value from a masked one.
@@ -282,6 +295,11 @@ type jsonSanitizer struct {
 	left int
 	// maskLen is the encoded length of the mask, or 0 before it is known.
 	maskLen int
+	// reuse is the output of the probe redaction of the string last checked,
+	// when no mask was written in it: the real mask would not change it, so
+	// the string is not redacted a second time.
+	reuse    string
+	hasReuse bool
 }
 
 // maskCost is the bytes one mask takes in the output, quotes included. It is
@@ -363,6 +381,44 @@ func (s *jsonSanitizer) value(value any) any {
 	default:
 		return s.mask()
 	}
+}
+
+// fits reports that Redact of value, with the real mask, stays in the budget.
+// It redacts with a probe mask absent from value, so the long mask is never
+// built. Every mask written holds the probe, so an output without it has no
+// mask, and that is the one redaction most strings take. An output with it may
+// hold probe bytes that a normalized document, not a mask, wrote; a second
+// redaction with a probe one byte longer then counts the masks as the
+// difference of the lengths, without reading the output.
+func (s *jsonSanitizer) fits(value string) bool {
+	if worst := 6*len(value) + (len(value)+1)*s.maskCost(); worst <= s.left && !s.maskEscapes() {
+		return true
+	}
+	probeMask := absentProbe(value, s.r.probeAlphabet())
+	if probeMask == "" {
+		return s.fitsCounted(value)
+	}
+	redact := func(mask string) string { return s.redactWithMask(value, mask) }
+	short := redact(probeMask)
+	masks := 0
+	if strings.Contains(short, probeMask) {
+		masks = len(redact(probeMask+probeMask[:1])) - len(short)
+	}
+	if masks == 0 {
+		s.reuse, s.hasReuse = short, true
+		return jsonStringLen(short) <= s.left
+	}
+	extra := s.maskExtra(masks, probeMask, short, redact)
+	return jsonStringLen(short)+masks*extra <= s.left
+}
+
+func (s *jsonSanitizer) redactWithMask(value, mask string) string {
+	var probe Redactor
+	if s.r != nil {
+		probe = *s.r
+	}
+	probe.mask, probe.probe = mask, true
+	return probe.Redact(value)
 }
 
 func (s *jsonSanitizer) scalar(value any) any {

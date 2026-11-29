@@ -70,6 +70,57 @@ func TestCleanKeysStopsAtTheFirstFailedCharge(t *testing.T) {
 	}
 }
 
+// The probe count is the real replacement count: the budget check holds at the
+// exact cost of the real output and fails one byte below it, for values that
+// normalize, hide a registered value in an escape or repeat a key. A mask over
+// the mask limit has no cost, so any value with a mask does not fit.
+func TestProbeCountIsTheRealReplacementCount(t *testing.T) {
+	t.Parallel()
+	values := []string{
+		`{"a":"\u0021","a":"\u0021"}`,
+		`{"k":"regsecret","k":"regsecret"}`,
+		`{"a":"\u0072egsecret"}`,
+		`"regsecret and regsecret and regsecret"`,
+		`"!!! ### !#! regsecret !#!"`,
+		`["regsecret","\u0021","regsecret"]`,
+		`plain text with nothing`,
+	}
+	for _, size := range []int{9, 1000, 65537} {
+		mask := strings.Repeat("M", size)
+		r := New(Options{Values: []string{regsecretWord}, Mask: mask})
+		for _, value := range values {
+			realOut := r.Redact(value)
+			t.Run(fmt.Sprintf("%d/%.20s", size, value), func(t *testing.T) {
+				t.Parallel()
+				checkProbeCount(t, r, value, realOut)
+			})
+		}
+	}
+}
+
+func checkProbeCount(t *testing.T, r *Redactor, value, realOut string) {
+	t.Helper()
+	marked := New(Options{Values: []string{regsecretWord}, Mask: "M"})
+	masks := strings.Count(marked.Redact(value), "M")
+	if strings.Contains(value, regsecretWord) && masks == 0 {
+		t.Fatalf("no mask in %.40q", value)
+	}
+	if len(r.Mask()) > sanitizeJSONMaskMax {
+		s := &jsonSanitizer{r: r, left: sanitizeJSONRendered}
+		if got := s.fits(value); got != (masks == 0) {
+			t.Fatalf("%d masks: fits = %v", masks, got)
+		}
+		return
+	}
+	cost := jsonStringLen(realOut)
+	if s := (&jsonSanitizer{r: r, left: cost}); !s.fits(value) {
+		t.Errorf("does not fit at the exact cost %d of %d masks", cost, masks)
+	}
+	if s := (&jsonSanitizer{r: r, left: cost - 1}); s.fits(value) {
+		t.Errorf("fits one byte under the cost %d of %d masks", cost, masks)
+	}
+}
+
 // An object whose budget is spent by a member stops at the next key: it is
 // dropped, not returned with the members the budget has not reached.
 func TestObjectStopsAtTheKeyAfterTheBudgetIsSpent(t *testing.T) {

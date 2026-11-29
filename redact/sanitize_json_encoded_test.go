@@ -122,6 +122,58 @@ func TestSanitizeJSONOutputBudgetBoundaryIsExact(t *testing.T) {
 	}
 }
 
+func maskLengths() []int {
+	return []int{
+		1,
+		1000,
+		8 << 10,
+		1 << 20,
+		2<<20 - 1000,
+		12 << 20,
+		sanitizeJSONMaskMax,
+		sanitizeJSONMaskMax + 1,
+	}
+}
+
+// A mask over the output budget costs no more than the document: the marker
+// comes back before the mask is encoded or copied. A document that fits stays
+// under sanitizeJSONBytes.
+//
+//nolint:paralleltest // allocation counters are per process
+func TestSanitizeJSONLongMaskAllocatesNothingProportionalToTheMask(t *testing.T) {
+	docs := map[string]string{
+		"string with dashes": `"----"`,
+		"pem array":          `["` + pemBeginRSA + `","a"]`,
+		"credential member":  `{"password":"x"}`,
+		"pem string":         `"` + pemBeginRSA + `"`,
+	}
+	for _, size := range maskLengths() {
+		for _, char := range []string{"M", "<"} {
+			r := New(Options{Mask: strings.Repeat(char, size)})
+			for name, doc := range docs {
+				var out any
+				data := []byte(doc)
+				allocated := allocatedBy(func() { out = r.SanitizeJSON(data) })
+				limit := uint64(sanitizeJSONBytes)
+				if out == sanitizeJSONOverRender {
+					limit = 1 << 20
+				}
+				t.Logf("%s mask %s x %d: %d bytes", name, char, size, allocated)
+				if allocated > limit {
+					t.Errorf(
+						"%s mask %s x %d: %d bytes allocated, limit %d",
+						name,
+						char,
+						size,
+						allocated,
+						limit,
+					)
+				}
+			}
+		}
+	}
+}
+
 // A private key pass that is within the budget does not count twice: the masks
 // it writes are the strings the walk then charges.
 func TestSanitizeJSONPrivateKeyPassIsNotChargedTwice(t *testing.T) {

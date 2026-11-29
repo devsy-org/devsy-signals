@@ -130,6 +130,25 @@
 // SanitizeJSON once, on the JSON of one logged value; the slog handler does not
 // call it.
 //
+// The rendered output of one call is capped at 4 MiB, counted as json.Marshal
+// writes it: a mask of < takes six bytes per character, and brackets, commas,
+// colons, keys and aliases count too. A call that would pass the cap returns
+// "[value withheld: output over 4 MiB sanitize limit]" before the output is
+// built, and the text entry points and the streams write that marker in place
+// of the document, so no input erases a record. The private key block pass,
+// the masks of values, keys and numbers and the strings are charged as they are
+// produced. A string is redacted with a mask of 64 bytes or less as it comes
+// and its output is charged; with a longer mask it is redacted first with a
+// probe mask that is not in the string, to count what the real mask would add.
+// When the output holds the probe
+// bytes, which a normalized document can hold without a mask, a second
+// redaction with a probe one byte longer counts the masks from the difference
+// of the two lengths. A mask over 64 KiB is never written: a call
+// that would write it returns the marker, and no copy of the mask is made. With
+// such a mask the largest shape, string values in an object of 196,609 bytes,
+// allocates 29.7 MiB on Go 1.27.4 and 46.1 MiB on Go 1.23.12. The mask is
+// operator configuration, not input from a log.
+//
 // The charge for the output budget counts 6 bytes for each invalid UTF-8
 // byte, the length of the \ufffd escape. Go 1.23.12 writes that escape from
 // json.Marshal, but Go 1.27.4 writes the raw U+FFFD, 3 bytes, so on Go 1.27.4
