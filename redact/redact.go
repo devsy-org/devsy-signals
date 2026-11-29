@@ -13,10 +13,11 @@ type Options struct {
 }
 
 type Redactor struct {
-	values    []string
-	matcher   *byteMatcher
-	maxLength int
-	mask      string
+	values        []string
+	matcher       *byteMatcher
+	maxLength     int
+	mask          string
+	foldedHeaders bool
 }
 
 func New(opts Options) *Redactor {

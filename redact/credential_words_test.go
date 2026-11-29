@@ -107,6 +107,24 @@ func TestCredentialWordsCoverLegacyWords(t *testing.T) {
 	}
 }
 
+func TestLegacyCredentialWordsStillMatch(t *testing.T) {
+	t.Parallel()
+	r := New(Options{})
+	for _, legacy := range legacyTextWords {
+		if got := r.Redact(legacy + "=one tail"); got != legacy+"=*** tail" {
+			t.Errorf("Redact(%q=...) = %q", legacy, got)
+		}
+	}
+	for _, legacy := range legacyKeyWords {
+		if !credentialKey("svc_" + legacy + "_x") {
+			t.Errorf("credentialKey missed %q", legacy)
+		}
+	}
+	if !credentialKey("auth") || credentialKey("author") {
+		t.Error("auth must match only as a whole key")
+	}
+}
+
 func TestCredentialWordsMatchGoTable(t *testing.T) {
 	t.Parallel()
 	table := readWordsFile(t)
