@@ -140,3 +140,14 @@ func oraclePEMBlocks(text string) []oracleBlock {
 	}
 	return blocks
 }
+
+// oraclePEMOpen reports whether the text ends inside a block with no END line,
+// and the label of that block.
+func oraclePEMOpen(text string) (string, bool) {
+	for _, block := range oraclePEMBlocks(text) {
+		if block.open {
+			return block.label, true
+		}
+	}
+	return "", false
+}
