@@ -18,11 +18,15 @@ func scanRuleSpans(value string, flags ruleFlags) []matchSpan {
 			spans = append(spans, matchSpan{m.prefixEnd, m.end})
 		}
 	}
+	spans = append(spans, scanUserinfo(value)...)
 	spans = append(spans, scanKeyValues(value)...)
 	spans = append(spans, scanFlagValues(value)...)
 	spans = append(spans, scanSecretSetValues(value, lower)...)
 	spans = append(spans, scanTokenWordValues(value, lower)...)
-	return spans
+	spans = append(spans, scanSchemelessDSN(value)...)
+	spans = append(spans, scanBearer(value, lower)...)
+	spans = append(spans, scanBasic(value, lower)...)
+	return append(spans, scanShapes(value)...)
 }
 
 func isWordByte(c byte) bool {
@@ -337,9 +341,152 @@ const (
 	bearerWord = "bearer"
 )
 
+func scanBearer(text, lower string) []matchSpan {
+	var spans []matchSpan
+	consumed := 0
+	for _, i := range sortedHits(lower, []string{"bearer"}) {
+		if i < consumed || !wordStart(text, i) {
+			continue
+		}
+		if start, end := bearerToken(text, i+len("bearer")); end > start {
+			spans = append(spans, matchSpan{start, end})
+			consumed = valueResume(lower, start, end)
+		}
+	}
+	return spans
+}
+
+// valueResume is where scanning goes on after a masked value. A value that is
+// itself a scheme word is not consumed, so the word keeps its own value:
+// "Bearer Bearer x" masks both.
+func valueResume(lower string, start, end int) int {
+	if word := lower[start:end]; word == basicWord || word == bearerWord {
+		return start
+	}
+	return end
+}
+
+// bearerToken tries "bearer : token" and then "bearer token".
+func bearerToken(text string, p int) (int, int) {
+	q := skipBlanks(text, p)
+	if q < len(text) && text[q] == ':' {
+		start := skipBlanks(text, q+1)
+		if end := bearerTokenEnd(text, start); end > start {
+			return start, end
+		}
+	}
+	if q == p {
+		return 0, 0
+	}
+	return q, bearerTokenEnd(text, q)
+}
+
 func bearerTokenEnd(text string, p int) int {
 	for p < len(text) && !isRegexSpace(text[p]) && !strings.ContainsRune("\"',;&", rune(text[p])) {
 		p++
 	}
 	return p
+}
+
+func isBasicByte(c byte) bool {
+	return isWordByte(c) || c == '+' || c == '/' || c == '-'
+}
+
+func scanBasic(text, lower string) []matchSpan {
+	var spans []matchSpan
+	consumed := 0
+	for _, i := range sortedHits(lower, []string{basicWord}) {
+		if i < consumed || !wordStart(text, i) {
+			continue
+		}
+		start, end, ok := basicToken(text, i+len(basicWord))
+		if !ok {
+			continue
+		}
+		if decodesToUserPassword(text[start:end]) {
+			spans = append(spans, matchSpan{start, end})
+			consumed = end
+		}
+	}
+	return spans
+}
+
+// basicToken matches blanks, base64 bytes and up to two = pads. How many
+// bytes there must be is left to the caller's decoding check.
+func basicToken(text string, p int) (start, end int, ok bool) {
+	start = skipBlanks(text, p)
+	if start == p {
+		return 0, 0, false
+	}
+	end = start
+	for end < len(text) && isBasicByte(text[end]) {
+		end++
+	}
+	if end == start {
+		return 0, 0, false
+	}
+	for pad := 0; pad < 2 && end < len(text) && text[end] == '='; pad++ {
+		end++
+	}
+	return start, end, true
+}
+
+func scanShapes(text string) []matchSpan {
+	var spans []matchSpan
+	consumed := 0
+	for _, i := range sortedHits(text, []string{"dvsy_", "sess_"}) {
+		if i < consumed || !wordStart(text, i) {
+			continue
+		}
+		end := i + len("dvsy_")
+		for end < len(text) && (isWordByte(text[end]) || text[end] == '-') {
+			end++
+		}
+		if end-i-len("dvsy_") >= 8 {
+			spans = append(spans, matchSpan{i, end})
+			consumed = end
+		}
+	}
+	return spans
+}
+
+// scanUserinfo masks from after scheme:// to the last @ of the line. A
+// password may hold white space, quotes and a slash, so no shorter rule is
+// safe; prose that follows a URL on the same line is masked with it.
+func scanUserinfo(text string) []matchSpan {
+	var spans []matchSpan
+	consumed := 0
+	cache := lastAtCache{end: -1, at: -1}
+	for from := 0; ; {
+		found := strings.Index(text[from:], "://")
+		if found < 0 {
+			return spans
+		}
+		i := from + found
+		from = i + 1
+		if i < consumed || !hasScheme(text[:i]) {
+			continue
+		}
+		at := cache.lastAt(text, i+3)
+		if at > i+3 {
+			spans = append(spans, matchSpan{i + 3, at})
+		}
+		if at >= i+3 {
+			consumed = at + 1
+		}
+	}
+}
+
+// lastAtCache remembers the last @ of the line it last searched.
+type lastAtCache struct{ end, at int }
+
+func (c *lastAtCache) lastAt(text string, from int) int {
+	if from > c.end {
+		c.end = lineEnd(text, from)
+		c.at = strings.LastIndexByte(text[from:c.end], '@')
+		if c.at >= 0 {
+			c.at += from
+		}
+	}
+	return c.at
 }

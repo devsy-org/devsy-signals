@@ -84,6 +84,20 @@ func TestEntriesAndCombine(t *testing.T) {
 	}
 }
 
+func TestFormatCredentialsAndNil(t *testing.T) {
+	t.Parallel()
+	var r *Redactor
+	input := testCredentialURL() + "\nAuthorization: Bearer api-token, Basic"
+	want := "https://***@example.com\nAuthorization: ***"
+	if got := r.Redact(input); got != want {
+		t.Fatalf("nil Redact = %q, want %q", got, want)
+	}
+	long := "https://" + strings.Repeat("x", 1024) + "@example.com"
+	if got := r.Redact(long); got != "https://***@example.com" {
+		t.Fatalf("long complete URL leaked: %q", got)
+	}
+}
+
 func BenchmarkRedactSharedPrefix(b *testing.B) {
 	for _, size := range []struct {
 		name string
