@@ -40,6 +40,11 @@ func scanTokens(text string) []TokenMatch {
 type tokenScanner struct {
 	text    string
 	jwtSkip int
+	// pemNext is the first private key block found at or after pemSeen; a
+	// dash before it starts nothing, so the text is searched once per block.
+	pemNext matchSpan
+	pemSeen int
+	pemDone bool
 }
 
 // at tries the shapes that can start at text[i]. next is where scanning
@@ -52,6 +57,19 @@ func (s *tokenScanner) at(i int) (span matchSpan, next int) {
 		return s.jwt(i)
 	case 'A':
 		return awsKeyID(s.text, i)
+	case '-':
+		return s.pem(i)
+	}
+	return matchSpan{}, i + 1
+}
+
+func (s *tokenScanner) pem(i int) (matchSpan, int) {
+	if !s.pemDone && i >= s.pemSeen {
+		span, found := pemBlock(s.text, i)
+		s.pemNext, s.pemSeen, s.pemDone = span, span.start, !found
+	}
+	if i == s.pemNext.start && s.pemNext.end > i {
+		return s.pemNext, s.pemNext.end
 	}
 	return matchSpan{}, i + 1
 }
@@ -134,8 +152,27 @@ func jwtToken(text string, i int) (matchSpan, int) {
 	if !ok {
 		return matchSpan{}, headerEnd
 	}
-	end := runEnd(text, payloadEnd+1, isSegmentByte)
+	end := jwtSignatureEnd(text, payloadEnd+1)
 	return matchSpan{i, end}, end
+}
+
+// jwtSignatureEnd ends the third segment where a run of four or more hyphens
+// leads into the BEGIN marker of a private key: the run belongs to the key, as
+// it does to the block scanner, and the key is not part of the token.
+func jwtSignatureEnd(text string, from int) int {
+	end := from
+	for end < len(text) && isSegmentByte(text[end]) {
+		if text[end] != '-' {
+			end++
+			continue
+		}
+		run := runEnd(text, end, func(c byte) bool { return c == '-' })
+		if run-end >= pemDashMin && pemBeginAt(text, run) {
+			return end
+		}
+		end = run
+	}
+	return end
 }
 
 // jwtSegment returns the end of a segment starting at from with the brace and
