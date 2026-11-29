@@ -3,6 +3,7 @@ package redact
 import (
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,22 @@ func adversarialInputs(size int) map[string]string {
 			"a=b, password: \"x y\" https://a:b@c/d bearer e [1,{\"a\":", size,
 		),
 	}
+}
+
+// documentShapes are JSON-heavy shapes. JSON costs more per byte than plain
+// text, so they are checked by scanner work only, not against the time budget.
+func documentShapes(size int) map[string]string {
+	return map[string]string{
+		"many documents":  fillTo("{\"a\":1}", size),
+		"many documents2": fillTo("{\"password\":\"x\"}", size),
+		"broken brackets": fillTo("[x ", size),
+	}
+}
+
+func workShapes(size int) map[string]string {
+	shapes := adversarialInputs(size)
+	maps.Copy(shapes, documentShapes(size))
+	return shapes
 }
 
 var mixedLines = []string{

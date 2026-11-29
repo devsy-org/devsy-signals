@@ -111,6 +111,31 @@
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
 //
+// # Budgets
+//
+// SanitizeJSON reads at most 256 KiB. Input over that size, a document with
+// more than 65,536 values (commas, brackets and braces outside strings), more
+// than 16,384 object members (colons outside strings) or one nested deeper than
+// 256 levels is not decoded. Each limit comes back as its own fixed string,
+// which differs from the mask and from the others and holds nothing of the
+// input, not a key, a count or an offset: over 256 KiB
+// "[value withheld: over 256 KiB sanitize limit]", over 65,536 values
+// "[value withheld: over 65,536 values sanitize limit]", over 16,384 members
+// "[value withheld: over 16,384 members sanitize limit]" and deeper than 256
+// levels "[value withheld: over 256 levels sanitize limit]". A document at a
+// limit is processed. The size check comes first and costs a length check; one
+// pass over the bytes then reports the first limit it crosses, reading left
+// to right, with depth before values when one byte crosses both. Invalid JSON
+// comes back as the mask. Core calls
+// SanitizeJSON once, on the JSON of one logged value; the slog handler does not
+// call it.
+//
+// The charge for the output budget counts 6 bytes for each invalid UTF-8
+// byte, the length of the \ufffd escape. Go 1.23.12 writes that escape from
+// json.Marshal, but Go 1.27.4 writes the raw U+FFFD, 3 bytes, so on Go 1.27.4
+// the budget can withhold a document that would fit under the 4 MiB cap. That
+// happens only near the cap, and the charge is the conservative one.
+//
 // # Known limits
 //
 // These inputs are not masked or not matched today. Each entry names the input and

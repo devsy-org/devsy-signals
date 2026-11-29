@@ -59,6 +59,10 @@ func (s *jsonScanner) inValueOrArray() bool {
 	return true
 }
 
+func (s *jsonScanner) reset() {
+	*s = jsonScanner{stack: s.stack[:0]}
+}
+
 // feed advances the scanner. After statusInvalid the scanner is idle and
 // structured reports whether the bytes looked like a JSON record before they
 // failed (a string was seen in a container that is still open).

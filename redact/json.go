@@ -69,8 +69,33 @@ func closeJSONValue(decoder *json.Decoder, end json.Delim) bool {
 	return err == nil && token == end
 }
 
-// Limits on the rendered output of one document.
+// Limits on one SanitizeJSON call. Input over sanitizeJSONMax bytes, or with
+// more than sanitizeJSONNodes values (counted as the commas, brackets and
+// braces outside strings), more than sanitizeJSONMembers object members
+// (counted as the colons outside strings) or nesting deeper than
+// sanitizeJSONDepth, comes back before any decoding, each as its own fixed
+// marker: the size cap first, then the limit the scan crosses first. Invalid
+// JSON comes back as the mask.
+//
+// Measured allocations of the largest input each limit allows, in MiB, with no
+// registered values and with 20,000, on Go 1.27.4 and Go 1.23.12 (the table is
+// in doc.go): the worst is 35.3 MiB, a string of < with 20,000 values on Go
+// 1.23.12. sanitizeJSONBytes bounds the shapes of the table at 64 MiB, and
+// sanitizeJSONWorstBytes is the 145 MiB limit that a test of worst shapes
+// checks; it is not a guarantee (see doc.go). sanitizeJSONFactor bounds the
+// shapes of the test at the default mask only. sanitizeJSONRendered
+// caps the rendered output, counted as json.Marshal writes it, and
+// sanitizeJSONMaskMax the mask the cap accepts. With a 1 MiB cap and 32,768
+// members the same shapes allocated 73 MiB and 136.5 MiB.
+// SanitizeJSON is called once by Core and is not on the path of the slog
+// handler.
 const (
+	sanitizeJSONMax     = 256 << 10
+	sanitizeJSONNodes   = 1 << 16
+	sanitizeJSONMembers = 1 << 14
+	sanitizeJSONDepth   = 256
+	sanitizeJSONFactor  = 200
+	sanitizeJSONBytes   = 64 << 20
 	// sanitizeJSONRendered caps the rendered output of one call: the bytes
 	// json.Marshal writes, masks and escapes included.
 	sanitizeJSONRendered = 4 << 20
@@ -79,13 +104,98 @@ const (
 	// call does not grow with the length of an operator's mask.
 	sanitizeJSONMaskMax = 64 << 10
 
+	// sanitizeJSONOverSize replaces input over sanitizeJSONMax. It differs
+	// from the mask so a reader can tell a withheld value from a masked one.
+	sanitizeJSONOverSize = "[value withheld: over 256 KiB sanitize limit]"
 	// sanitizeJSONOverRender replaces a document whose rendered output, with
 	// the mask expanded, would pass sanitizeJSONRendered.
 	sanitizeJSONOverRender = "[value withheld: output over 4 MiB sanitize limit]"
 	// sanitizeJSONOverRenderJSON is the same marker as the text entry points
 	// and the streams write it, so a withheld document leaves a visible value.
 	sanitizeJSONOverRenderJSON = `"` + sanitizeJSONOverRender + `"`
+	// The three document limits each have a marker built from the limit
+	// alone, never from the input.
+	sanitizeJSONOverNodes   = "[value withheld: over 65,536 values sanitize limit]"
+	sanitizeJSONOverMembers = "[value withheld: over 16,384 members sanitize limit]"
+	sanitizeJSONOverDepth   = "[value withheld: over 256 levels sanitize limit]"
 )
+
+// jsonBudget counts the values, the members and the depth of a document,
+// skipping strings.
+type jsonBudget struct {
+	nodes, members, depth int
+	inString, escaped     bool
+}
+
+// feed returns the marker of the limit that c crosses, or "". A byte that
+// crosses both depth and values gives depth.
+func (b *jsonBudget) feed(c byte) string {
+	if b.inString || c == '"' {
+		b.stringByte(c)
+		return ""
+	}
+	b.structural(c)
+	switch {
+	case b.depth > sanitizeJSONDepth:
+		return sanitizeJSONOverDepth
+	case b.nodes > sanitizeJSONNodes:
+		return sanitizeJSONOverNodes
+	case b.members > sanitizeJSONMembers:
+		return sanitizeJSONOverMembers
+	}
+	return ""
+}
+
+func (b *jsonBudget) stringByte(c byte) {
+	switch {
+	case b.escaped:
+		b.escaped = false
+	case c == '\\':
+		b.escaped = true
+	case c == '"':
+		b.inString = !b.inString
+	}
+}
+
+func (b *jsonBudget) structural(c byte) {
+	switch c {
+	case '[', '{':
+		b.depth++
+		b.nodes++
+	case ']', '}':
+		b.depth--
+	case ',':
+		b.nodes++
+	case ':':
+		b.members++
+	}
+}
+
+// jsonBudgetMarker is the marker of the first limit data crosses, reading left
+// to right, or "" when it is within all of them. It is one pass.
+func jsonBudgetMarker(data []byte) string {
+	var budget jsonBudget
+	for _, c := range data {
+		if marker := budget.feed(c); marker != "" {
+			return marker
+		}
+	}
+	return ""
+}
+
+func (r *Redactor) SanitizeJSON(data []byte) any {
+	if len(data) > sanitizeJSONMax {
+		return sanitizeJSONOverSize
+	}
+	if marker := jsonBudgetMarker(data); marker != "" {
+		return marker
+	}
+	value, _, valid := r.sanitizeDocument(string(data), false)
+	if !valid {
+		value, _, _ = r.fallbackDocument(false)
+	}
+	return value
+}
 
 // fallbackDocument is what a whole-document fallback returns, through one
 // mask-budget check for every path that gives up on the document.
