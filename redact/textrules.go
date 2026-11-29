@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
 )
@@ -34,6 +35,31 @@ func (r *Redactor) registeredSpans(value string) []matchSpan {
 
 type headerMatch struct{ prefixEnd, end int }
 
+func decodesToUserPassword(encoded string) bool {
+	encoded = strings.TrimRight(encoded, "=")
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		if decoded, err := enc.DecodeString(encoded); err == nil &&
+			strings.Contains(string(decoded), ":") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasScheme reports a scheme name ending prefix: a run of scheme bytes with a
+// letter in it, since a scheme starts at its first letter.
+func hasScheme(prefix string) bool {
+	letter := false
+	for i := len(prefix) - 1; i >= 0 && isSchemeByte(prefix[i]); i-- {
+		letter = letter || isLetter(prefix[i])
+	}
+	return letter
+}
+
+func isSchemeByte(c byte) bool {
+	return isLetter(c) || c >= '0' && c <= '9' || c == '+' || c == '.' || c == '-'
+}
+
 func isLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
@@ -45,6 +71,70 @@ func allDigits(text string) bool {
 		}
 	}
 	return true
+}
+
+// dsnToken tracks the user:password token that the anchors of one run of
+// non-break bytes share, so a long run is scanned once.
+type dsnToken struct {
+	anchor, start int
+	colon         bool
+}
+
+// scanSchemelessDSN masks the userinfo of user:password@proto(address), the
+// Go SQL driver form, which has no scheme:// to find.
+func scanSchemelessDSN(text string) []matchSpan {
+	var spans []matchSpan
+	prev := dsnToken{anchor: -1}
+	for from := 0; ; {
+		n := strings.IndexByte(text[from:], '@')
+		if n < 0 {
+			return spans
+		}
+		at := from + n
+		from = at + 1
+		if !protocolParenAfter(text, at+1) {
+			continue
+		}
+		prev = dsnTokenAt(text, at, prev)
+		if !prev.colon || prev.start >= at {
+			continue
+		}
+		// The pattern is greedy: the last anchor of a run ends the one match.
+		if n := len(spans); n > 0 && spans[n-1].start == prev.start {
+			spans[n-1].end = at
+		} else {
+			spans = append(spans, matchSpan{prev.start, at})
+		}
+	}
+}
+
+func dsnTokenAt(text string, at int, prev dsnToken) dsnToken {
+	floor := max(prev.anchor, 0)
+	token := dsnToken{anchor: at, start: at}
+	for token.start > floor && !isDSNBreak(text[token.start-1]) {
+		token.start--
+		token.colon = token.colon || text[token.start] == ':'
+	}
+	if token.start == floor && prev.anchor >= 0 {
+		token.start = prev.start
+		token.colon = token.colon || prev.colon
+	}
+	return token
+}
+
+func isDSNBreak(c byte) bool {
+	return isRegexSpace(c) || c == '"' || c == '\'' || c == '<' || c == '>'
+}
+
+// protocolParenAfter reports a protocol name and an opening parenthesis at p.
+func protocolParenAfter(text string, p int) bool {
+	if p >= len(text) || !isLetter(text[p]) {
+		return false
+	}
+	for p < len(text) && (isLetter(text[p]) || text[p] >= '0' && text[p] <= '9') {
+		p++
+	}
+	return p < len(text) && text[p] == '('
 }
 
 func applySpans(value string, spans []matchSpan, mask string) string {
