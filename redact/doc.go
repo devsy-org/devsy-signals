@@ -23,6 +23,23 @@
 // match. The other words match anywhere in the name, so ssh_keygen and
 // sshKeyPath are masked with ssh_key_data and SSH_KEY_PASSPHRASE, which must be.
 //
+// An environment variable name is also a credential when any segment of it,
+// split on characters that are not letters or digits, equals AUTH: GITHUB_AUTH,
+// AUTH_USER and DISABLE_AUTH. AUTHOR and OAUTHLIB are not. This applies to
+// environment names only.
+//
+// Environment variables whose names contain a table word or equal AUTH
+// register their value from 4 bytes. Values in Options.Values register from 1
+// byte; a multi-line value is one value. A value that is a switch, true, false,
+// yes, no, on, off, 0 or 1 in any case and whole, is not registered from an
+// environment variable, so NATIVE_CREDENTIAL_TESTS=true does not mask true; a
+// real secret equal to one of those words is not masked either. Options.Values
+// are the caller's secrets and are not filtered. A
+// name that matches only through the AUTH segment rule (DISABLE_AUTH=true,
+// AUTH_MODE=none) registers from 8 bytes like any other variable, so a flag or
+// a port is not masked. An earlier version registered every value from 1 byte; the
+// longer minimums are deliberate.
+//
 // # Known limits
 //
 // These inputs are not masked or not matched today. Each entry names the input and
