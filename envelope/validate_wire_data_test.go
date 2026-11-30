@@ -111,8 +111,10 @@ func TestValidateDataKeepsJSONScalars(t *testing.T) {
 
 // Revisiting shared map entries allocates, so allocations per call follow the
 // number of visits and do not depend on runner speed. Without the memo
-// this record costs about 32,000 allocations; with it, under 100. The count
-// is averaged over many calls so that other parallel tests add little.
+// this record costs about 32,000 allocations; with it, about 85. The count is
+// averaged over many calls, but other parallel tests still add some: with the
+// whole package running it reached 85 to 250, well under the limit. Slice
+// walks do not allocate, so TestSharedSlicesAreNotWalkedAgain covers them.
 func TestValidateSharedData(t *testing.T) {
 	t.Parallel()
 	const maxAllocs = 1000
