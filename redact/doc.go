@@ -121,8 +121,14 @@
 // whole.
 //
 // A Stream reads the mask it is given as text the member masker may see, so a
-// mask with a quote, a comma, a colon, a space or a control byte, a bracket
-// that does not pair, or more than 64 bytes is replaced by the default mask.
+// mask is replaced by the default mask when it has a quote, an apostrophe, a
+// backslash, a comma, a colon, a space or a control byte, a bracket that does
+// not wrap it whole (so [REDACTED] stays and [a][b] does not), a credential
+// word such as password, or more than 64 bytes.
+//
+// A record can leave a Stream longer than the 64 KiB it was read at, because a
+// mask replaces shorter text. Feeding such output into another Stream masks
+// that record whole. That loses public text and never keeps a credential.
 //
 // A Stream does not follow a private key block across records. A multi-line
 // private key through a Stream has only its BEGIN line masked; the body and END
@@ -209,7 +215,8 @@
 // colons, keys and aliases count too. A call that would pass the cap returns
 // "[value withheld: output over 4 MiB sanitize limit]" before the output is
 // built, and the text entry points and the streams write that marker in place
-// of the document, so no input erases a record. The private key block pass,
+// of the document, so that limit never erases a record (a Stream still masks a record over its
+// own 64 KiB limit whole). The private key block pass,
 // the masks of values, keys and numbers and the strings are charged as they are
 // produced. A string is redacted with a mask of 64 bytes or less as it comes
 // and its output is charged; with a longer mask it is redacted first with a

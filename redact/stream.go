@@ -49,10 +49,10 @@ func NewStream(redactor *Redactor) *Stream {
 }
 
 // streamSafe returns a redactor whose mask the member stage reads as plain
-// text. That stage sees the mask the record rules wrote, and a mask with a
-// quote, a comma, a colon, a space, a bracket that does not pair, or a length
-// over streamMaskLimit would change its state and drop the text after it, so
-// such a mask is replaced by the default mask.
+// text. That stage sees the mask the record rules wrote, so a mask with syntax
+// bytes, a bracket that does not wrap it whole, a credential word, or a length
+// over streamMaskLimit could change its state and drop the text after it. Such
+// a mask is replaced by the default mask.
 func (r *Redactor) streamSafe() *Redactor {
 	if !unsafeStreamMask(r.Mask()) {
 		return r
@@ -63,21 +63,15 @@ func (r *Redactor) streamSafe() *Redactor {
 }
 
 func unsafeStreamMask(mask string) bool {
-	if len(mask) > streamMaskLimit {
+	if len(mask) > streamMaskLimit || memberCredentialName(mask) {
 		return true
 	}
-	var open []byte
 	for i := range len(mask) {
-		c := mask[i]
-		if streamSyntaxByte(c) {
-			return true
-		}
-		var ok bool
-		if open, ok = trackBrackets(open, c); !ok {
+		if streamSyntaxByte(mask[i]) {
 			return true
 		}
 	}
-	return len(open) > 0
+	return !bracketsOnlyWrap(mask)
 }
 
 // streamSyntaxByte reports a byte the member stage reads as syntax, not text.
@@ -89,19 +83,14 @@ func streamSyntaxByte(c byte) bool {
 	return c < ' '
 }
 
-// trackBrackets pushes an opening bracket and pops a matching closing one, and
-// reports false for a closing bracket with no partner.
-func trackBrackets(open []byte, c byte) ([]byte, bool) {
-	switch c {
-	case '[', '{':
-		return append(open, c), true
-	case ']', '}':
-		if len(open) == 0 || open[len(open)-1] != c-2 {
-			return open, false
-		}
-		return open[:len(open)-1], true
+// bracketsOnlyWrap reports a mask with no bracket, or one pair that wraps all
+// of it, such as [REDACTED]. Any other bracket could join the text around it.
+func bracketsOnlyWrap(mask string) bool {
+	if len(mask) >= 2 && (mask[0] == '[' && mask[len(mask)-1] == ']' ||
+		mask[0] == '{' && mask[len(mask)-1] == '}') {
+		mask = mask[1 : len(mask)-1]
 	}
-	return open, true
+	return !strings.ContainsAny(mask, "[]{}")
 }
 
 func (s *Stream) RedactChunk(chunk string) string {
