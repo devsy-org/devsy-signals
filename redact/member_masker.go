@@ -13,11 +13,12 @@ const (
 )
 
 const (
-	memberText        = iota // outside any member
-	memberKey                // after an opening quote
-	memberAfterKey           // after the closing quote, before ':'
-	memberBeforeValue        // after ':'
-	memberValue              // swallowing a sensitive value
+	memberText          = iota // outside any member
+	memberKey                  // after an opening quote
+	memberAfterKey             // after the closing quote, before ':'
+	memberBeforeValue          // after ':'
+	memberValue                // swallowing a sensitive value
+	memberLongSeparator        // a sensitive key whose blank run before ':' outgrew the held bytes
 )
 
 // memberMasker replaces the value of every quoted key whose name holds a
@@ -56,31 +57,43 @@ func (w *memberMasker) write(text string) string {
 	return result
 }
 
-// flush returns the key candidate that was still pending.
+// flush gives up the key candidate that was still pending, reading its bytes
+// again as text, since a later quote inside it may start a real member.
 func (w *memberMasker) flush() string {
-	text := string(w.held[:w.heldLen])
-	w.heldLen, w.state = 0, memberText
-	return text
+	w.out = w.out[:0]
+	for w.heldLen > 0 {
+		w.release()
+	}
+	w.state = memberText
+	result := string(w.out)
+	w.out = w.out[:0]
+	return result
 }
 
 func (w *memberMasker) step(c byte) {
 	switch w.state {
 	case memberText:
-		if c == '"' || c == '\'' {
-			w.held[0], w.heldLen, w.state, w.quote = c, 1, memberKey, c
-			w.keyEsc, w.keyEscaped = false, false
-			return
-		}
-		w.out = append(w.out, c)
+		w.text(c)
 	case memberKey:
 		w.key(c)
 	case memberAfterKey:
 		w.afterKey(c)
 	case memberBeforeValue:
 		w.beforeValue(c)
+	case memberLongSeparator:
+		w.longSeparator(c)
 	default:
 		w.value(c)
 	}
+}
+
+func (w *memberMasker) text(c byte) {
+	if c == '"' || c == '\'' {
+		w.held[0], w.heldLen, w.state, w.quote = c, 1, memberKey, c
+		w.keyEsc, w.keyEscaped = false, false
+		return
+	}
+	w.out = append(w.out, c)
 }
 
 func (w *memberMasker) hold(c byte) {
@@ -132,16 +145,51 @@ func (w *memberMasker) afterKey(c byte) {
 		w.sensitive = memberCredentialName(name)
 		w.out = append(append(w.out, w.held[:w.heldLen]...), c)
 		w.heldLen, w.state = 0, memberBeforeValue
-	case (c == ' ' || c == '\t') && w.heldLen < memberHeldCap:
+	case isMemberSpace(c) && w.heldLen < memberHeldCap:
 		w.hold(c)
+	case isMemberSpace(c):
+		w.commitKey(c)
 	default:
 		w.abandon(c)
 	}
 }
 
-// abandon gives up a key candidate: its opening quote is plain text and the
-// rest is read again, since a later quote may open a real key.
+// commitKey ends the hold on a key whose blank run before ':' filled the held
+// bytes. The key keeps its class: a sensitive one still masks the value after
+// the colon, however long the run is.
+func (w *memberMasker) commitKey(c byte) {
+	name := decodeMemberName(string(w.held[1:w.keyEnd]))
+	w.sensitive = memberCredentialName(name)
+	w.out = append(w.out, w.held[:w.heldLen]...)
+	w.heldLen, w.state = 0, memberText
+	if w.sensitive {
+		w.state = memberLongSeparator
+	}
+	w.step(c)
+}
+
+func (w *memberMasker) longSeparator(c byte) {
+	switch {
+	case isMemberSpace(c):
+		w.out = append(w.out, c)
+	case c == ':':
+		w.out = append(w.out, c)
+		w.state = memberBeforeValue
+	default:
+		w.state = memberText
+		w.step(c)
+	}
+}
+
+// abandon gives up a key candidate and reads c after it.
 func (w *memberMasker) abandon(c byte) {
+	w.release()
+	w.step(c)
+}
+
+// release gives up a key candidate: its opening quote is plain text and the
+// rest is read again, since a later quote may open a real key.
+func (w *memberMasker) release() {
 	var rest [memberHeldCap]byte
 	n := copy(rest[:], w.held[1:w.heldLen])
 	w.out = append(w.out, w.held[0])
@@ -149,7 +197,6 @@ func (w *memberMasker) abandon(c byte) {
 	for _, b := range rest[:n] {
 		w.step(b)
 	}
-	w.step(c)
 }
 
 func (w *memberMasker) beforeValue(c byte) {
@@ -229,8 +276,9 @@ func (w *memberMasker) inString(c byte) {
 		if w.depth == 0 {
 			w.state = memberText
 		}
-	case w.depth == 0 && (c == '\n' || c == '\r'):
+	case w.depth == 0 && isLineBreakByte(c):
 		w.state = memberText
+		w.step(c)
 	}
 }
 
