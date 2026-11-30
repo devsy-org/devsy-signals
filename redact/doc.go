@@ -120,15 +120,14 @@
 // A record is a line. A record is held up to 64 KiB; a longer one is masked
 // whole.
 //
-// A Stream reads the mask it is given as text the member masker may see, so a
-// mask is replaced by the default mask when it has a quote, an apostrophe, a
-// backslash, a comma, a colon, a space or a control byte, a bracket that does
-// not wrap it whole (so [REDACTED] stays and [a][b] does not), a credential
-// word such as password, or more than 64 bytes.
+// A Stream always writes the default mask. The member masker reads what the
+// record rules wrote, and a configured mask can change how it reads the bytes
+// around it (the mask "pass" turns zzzword into password, which it then reads
+// as a key). A custom mask for a Stream is left for a later change.
 //
-// A record can leave a Stream longer than the 64 KiB it was read at, because a
-// mask replaces shorter text. Feeding such output into another Stream masks
-// that record whole. That loses public text and never keeps a credential.
+// A record can leave a Stream longer than the 64 KiB it was read at, because the
+// mask replaces shorter text. Feeding such output into another Stream masks that
+// record whole. That loses public text and never keeps a credential.
 //
 // A Stream does not follow a private key block across records. A multi-line
 // private key through a Stream has only its BEGIN line masked; the body and END

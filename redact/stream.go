@@ -6,10 +6,7 @@ import (
 )
 
 // streamLineLimit bounds one record, which may span several lines.
-const (
-	streamLineLimit = 64 * 1024
-	streamMaskLimit = 64
-)
+const streamLineLimit = 64 * 1024
 
 type Stream struct {
 	mu        sync.Mutex
@@ -48,49 +45,15 @@ func NewStream(redactor *Redactor) *Stream {
 	return &Stream{base: redactor.streamSafe()}
 }
 
-// streamSafe returns a redactor whose mask the member stage reads as plain
-// text. That stage sees the mask the record rules wrote, so a mask with syntax
-// bytes, a bracket that does not wrap it whole, a credential word, or a length
-// over streamMaskLimit could change its state and drop the text after it. Such
-// a mask is replaced by the default mask.
+// streamSafe returns a redactor that writes the default mask. The member stage
+// reads what the record rules wrote, and a configured mask can change how it
+// reads the bytes around it: with the mask "pass" and a registered value
+// "zzz", the text zzzword becomes password and the stage then treats it as a
+// key. A custom mask for a Stream is left for a later change.
 func (r *Redactor) streamSafe() *Redactor {
-	if !unsafeStreamMask(r.Mask()) {
-		return r
-	}
 	safe := *r
 	safe.mask = defaultMask
 	return &safe
-}
-
-func unsafeStreamMask(mask string) bool {
-	if len(mask) > streamMaskLimit || memberCredentialName(mask) {
-		return true
-	}
-	for i := range len(mask) {
-		if streamSyntaxByte(mask[i]) {
-			return true
-		}
-	}
-	return !bracketsOnlyWrap(mask)
-}
-
-// streamSyntaxByte reports a byte the member stage reads as syntax, not text.
-func streamSyntaxByte(c byte) bool {
-	switch c {
-	case '"', '\'', '\\', ',', ':', ' ', 0x7f:
-		return true
-	}
-	return c < ' '
-}
-
-// bracketsOnlyWrap reports a mask with no bracket, or one pair that wraps all
-// of it, such as [REDACTED]. Any other bracket could join the text around it.
-func bracketsOnlyWrap(mask string) bool {
-	if len(mask) >= 2 && (mask[0] == '[' && mask[len(mask)-1] == ']' ||
-		mask[0] == '{' && mask[len(mask)-1] == '}') {
-		mask = mask[1 : len(mask)-1]
-	}
-	return !strings.ContainsAny(mask, "[]{}")
 }
 
 func (s *Stream) RedactChunk(chunk string) string {
