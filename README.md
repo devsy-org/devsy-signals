@@ -1,17 +1,21 @@
 # devsy-signals
 
-Shared observability contract for Devsy: the record envelope, error codes, redaction and the provider conformance runner. Core, the runtime SDK, providers and Desktop pin released tags of this repository, so none of them depends on unreleased Core code.
+Shared observability contract for Devsy: the record envelope, error codes, attribute keys, trace context and redaction. Core, the runtime SDK, providers and Desktop pin released tags of this repository, so none of them depends on unreleased Core code.
 
 ## Layout
 
 | Path | Content |
 |---|---|
-| `schema/` | Envelope JSON Schema, per-type payload schemas, `errors.yaml` |
-| repo root | Go module `github.com/devsy-org/devsy-signals` (stdlib only, Go 1.23 or newer) |
+| repo root | Go module `github.com/devsy-org/devsy-signals` (stdlib only, Go 1.23 or newer); `doc.go` only |
+| `envelope/` | Record envelope Go types, decoding and validation |
+| `codes/` | Registered error codes, generated from `schema/errors.yaml` |
+| `attrkey/` | Shared slog attribute keys |
+| `tracectx/` | W3C trace context without the OpenTelemetry SDK |
 | `redact/` | Redaction rules shared by every Devsy sink |
-| `fixtures/` | Redaction corpus and envelope golden files, run by the Go and TypeScript tests |
-| `ts/` | TypeScript package for Desktop |
-| `cmd/devsy-conformance` | Provider conformance runner |
+| `schema/` | Envelope and audit data JSON Schemas, `errors.yaml`, `errors.published.yaml` |
+| `fixtures/` | Envelope and redaction fixtures, run by the Go tests |
+| `tools/` | Separate Go module (Go 1.24 or newer): generators, the append-only registry check and schema tests |
+| `ts/` | `src/codes.ts`, generated from `schema/errors.yaml`; the planned TypeScript package for Desktop, with no `package.json` yet |
 
 ## Error registry
 
