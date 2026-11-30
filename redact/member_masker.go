@@ -104,6 +104,9 @@ type memberMasker struct {
 	// members as text but ends at its own closing quote, whatever started inside.
 	outer    byte
 	outerEsc bool
+	// outerContainers is the bracket state where the over-long string started;
+	// brackets inside the string do not change it.
+	outerContainers memberContainers
 	// containers tracks the open brackets seen in text, and keyPos tells that
 	// the candidate being held opened where an object key starts.
 	containers memberContainers
@@ -157,6 +160,7 @@ func (w *memberMasker) endsOuter(c byte) bool {
 	switch {
 	case isLineBreakByte(c):
 		w.outer, w.outerEsc = 0, false
+		w.containers = w.outerContainers
 	case w.outerEsc:
 		w.outerEsc = false
 	case c == '\\':
@@ -164,6 +168,7 @@ func (w *memberMasker) endsOuter(c byte) bool {
 	case c == w.outer:
 		w.outer = 0
 		w.drain()
+		w.containers = w.outerContainers
 		w.out = append(w.out, c)
 		w.prev = afterValue
 		return true
@@ -179,6 +184,7 @@ func (w *memberMasker) enterOuter(c byte) {
 	w.out = append(w.out, w.held[0])
 	w.heldLen, w.state = 0, memberText
 	w.outer, w.outerEsc = w.held[0], false
+	w.outerContainers = w.containers
 	for _, b := range rest[:n] {
 		w.step(b)
 	}
@@ -377,14 +383,14 @@ func (w *memberMasker) releaseString() {
 	var held [memberHeldCap]byte
 	n := copy(held[:], w.held[:w.heldLen])
 	keyEnd := w.keyEnd
-	outer, outerEsc, containers := w.outer, w.outerEsc, w.containers
+	outer, outerEsc, containers, outerContainers := w.outer, w.outerEsc, w.containers, w.outerContainers
 	w.heldLen, w.state = 0, memberText
 	w.out = append(w.out, held[0])
 	for _, b := range held[1:keyEnd] {
 		w.dispatch(b)
 	}
 	w.drain()
-	w.outer, w.outerEsc, w.containers = outer, outerEsc, containers
+	w.outer, w.outerEsc, w.containers, w.outerContainers = outer, outerEsc, containers, outerContainers
 	w.out = append(w.out, held[keyEnd:n]...)
 	w.prev = afterValue
 }
