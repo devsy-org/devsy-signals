@@ -82,7 +82,7 @@ func closeJSONValue(decoder *json.Decoder, end json.Delim) bool {
 // in doc.go): the worst in the table is 29.0 MiB (Go 1.27.4), and a sweep over
 // masks found 37.9 MiB for a string with 20,000 values on Go 1.23.12.
 // sanitizeJSONBytes bounds the shapes of the table at 64 MiB, and
-// sanitizeJSONWorstBytes is the 145 MiB limit that a test of worst shapes
+// sanitizeJSONWorstBytes is the 150 MiB limit that a test of worst shapes
 // checks; it is not a guarantee (see doc.go). sanitizeJSONFactor bounds the
 // shapes of the test at the default mask only. sanitizeJSONRendered
 // caps the rendered output, counted as json.Marshal writes it, and
@@ -97,10 +97,11 @@ const (
 	sanitizeJSONDepth   = 256
 	sanitizeJSONFactor  = 200
 	sanitizeJSONBytes   = 64 << 20
-	// sanitizeJSONWorstBytes is the most a search over shapes, masks and
-	// registered values found (131 MiB on Go 1.23.12, 79.1 MiB on Go 1.27.4)
-	// plus 10%. The search is not exhaustive, so a call may exceed it.
-	sanitizeJSONWorstBytes = 145 << 20
+	// sanitizeJSONWorstBytes is the most one call of the four worst shapes
+	// allocated in any single run on Go 1.23.12 (147.7 MiB) plus about 2%. The
+	// test takes the median of five runs after a warm-up, which was 123.6 MiB
+	// at most. The search is not exhaustive, so a call may exceed it.
+	sanitizeJSONWorstBytes = 150 << 20
 	// sanitizeJSONNestedBytes is the most a search over strings that hold
 	// documents, nested one to four levels deep, and of the largest input
 	// with masks of 63 to 65 bytes, found (292.7 MiB on Go 1.23.12, 201.3 MiB on

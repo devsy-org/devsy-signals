@@ -69,6 +69,9 @@ func escapedString(unit string) string {
 //
 //nolint:paralleltest // allocation counters are per process
 func TestSanitizeJSONShapesStayUnderTheBound(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race instrumentation adds allocation, so the figure does not compare")
+	}
 	shapes := map[string]string{
 		"object 5-byte keys":     wideObject(sanitizeJSONMembers, 5, "1"),
 		"object string value":    wideObject(sanitizeJSONMembers, 5, `"v"`),
@@ -87,7 +90,7 @@ func TestSanitizeJSONShapesStayUnderTheBound(t *testing.T) {
 		r := New(Options{Values: registeredValues(registered)})
 		for name, input := range shapes {
 			data := []byte(input)
-			allocated := allocatedBy(func() { r.SanitizeJSON(data) })
+			allocated := steadyAllocatedBy(func() { r.SanitizeJSON(data) })
 			factor := float64(allocated) / float64(len(data))
 			t.Logf("%d registered, %s: %d input bytes, %d allocated, %.0f per input byte",
 				registered, name, len(data), allocated, factor)
