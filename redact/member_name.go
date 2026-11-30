@@ -89,6 +89,10 @@ func hexUnit(text string) (rune, bool) {
 	return value, true
 }
 
+func isLineBreakByte(c byte) bool {
+	return c == '\n' || c == '\r'
+}
+
 func hexValue(c byte) rune {
 	switch {
 	case c >= '0' && c <= '9':

@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -21,6 +22,19 @@ func TestMemberNameDecoder(t *testing.T) {
 	for raw, want := range tests {
 		if got := decodeMemberName(raw); got != want {
 			t.Errorf("decodeMemberName(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestMemberMaskerReadsALongEscapedName(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat(`\u0061`, 20) + `pa\u0073sword`
+	for _, cut := range []int{0, 1, 70} {
+		masker := memberMasker{mask: (&Redactor{}).jsonMask()}
+		input := `"` + name + `":"` + nameCanary + `"`
+		got := masker.write(input[:cut]) + masker.write(input[cut:]) + masker.flush()
+		if strings.Contains(got, nameCanary) {
+			t.Errorf("cut %d: %q", cut, got)
 		}
 	}
 }

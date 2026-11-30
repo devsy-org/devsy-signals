@@ -111,6 +111,16 @@
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
 //
+// A member masker masks the value under any credential-word key in
+// JSON-looking text, byte by byte:
+// strings, escapes, nested arrays and objects, and bare values. A key is read
+// with its JSON escapes decoded (\u0070assword is password), by the same
+// decoder that the scan of fragments uses, so a name masks however it is
+// spelled and wherever its value sits. It holds at most 2*384+2 bytes and
+// never a line, and a key is not a candidate when its decoded name is over 64
+// bytes, or its raw form is over 64 bytes without an escape and over
+// 384 with one.
+//
 // # Budgets
 //
 // SanitizeJSON reads at most 256 KiB. Input over that size, a document with
@@ -130,7 +140,7 @@
 // SanitizeJSON once, on the JSON of one logged value; the slog handler does not
 // call it. Allocation of the largest input each limit allows, in MiB, with no
 // registered values and with 20,000, measured with the
-// long-mask size check that PR 31 added. Later changes only remove work on the
+// long-mask size check. Later changes only remove work on the
 // short-mask path:
 //
 //	shape (input bytes)                    Go 1.27.4      Go 1.23.12
@@ -149,7 +159,7 @@
 // 22.1 and 29.0 MiB in three runs, at a load average of 3 on 12 CPUs. The table
 // was measured at a load average of about 4 on 12 CPUs, and its worst figure is
 // 29.0 MiB, a string of &<> with 20,000 registered values on Go 1.27.4. A
-// sweep over masks of 1 byte to 12 MiB with PR 31
+// sweep over masks of 1 byte to 12 MiB with the check
 // measured larger figures for the two strings with 20,000 registered values:
 // 32.9 MiB on Go 1.27.4 (masks of 8 KiB, 65,536 bytes and 12 MiB) and 37.9 MiB
 // on Go 1.23.12 (masks of 9, 65,536 and 65,537 bytes), each the largest of five
@@ -162,12 +172,12 @@
 // Go 1.27.4 (148 on Go 1.23.12), and fall to 46 once the mask is 8 KiB or more,
 // because the output is then withheld. The most measured on the other shapes is
 // 164 (Go 1.27.4, an array after a BEGIN string, 1000-byte mask). These byte
-// figures were measured with PR 31. The next two
+// figures were measured with the check. The next two
 // figures were measured before it and not again. With a 1 MiB cap and
 // 32,768 members the same shapes took 73 MiB (object) and 136.5 MiB (string of
 // < with 20,000 values) on Go 1.23.12. CPU for 256 KiB of < or &<> with 20,000
 // registered values is 56 to 86 ms per call (worst of five, load average 20,
-// both toolchains) before PR 31; with PR 31 it was 48 to 53 ms
+// both toolchains) before the check; with it, it was 48 to 53 ms
 // (load about 4), and a slower figure seen on a loaded machine did not repeat.
 //
 // The rendered output of one call is capped at 4 MiB, counted as json.Marshal
@@ -195,7 +205,7 @@
 // found the most at one shape: a string of 262,142 bytes of \u0001password=x
 // with a mask of 250 bytes and 20,000 values. It allocated 131 MiB on Go
 // 1.23.12 and 79.1 MiB on Go 1.27.4 (largest of 12 runs), measured before the
-// long-mask size check of PR 31. With the check, one run allocated 147.7 MiB on
+// long-mask size check. With the check, one run allocated 147.7 MiB on
 // Go 1.23.12, and the median of five runs after a warm-up was at most 123.6
 // MiB over six repeats. The same input
 // allocated 56 to 131 MiB in different runs on Go 1.23.12; a collection that
@@ -280,7 +290,7 @@
 //
 // Allocation at long masks, largest of five runs on Go 1.27.4 / Go 1.23.12, in
 // MiB. The first, second and sixth figures were measured with the
-// long-mask size check that PR 31 added; the others were measured before it:
+// long-mask size check; the others were measured before it:
 // an array of 65,001 values after a BEGIN string, 1000-byte mask, 20.4 / 20.3
 // (withheld); 16,000 members after a
 // BEGIN string, 1000-byte mask, 20.5 / 20.3 (withheld); 9,000 registered
@@ -294,7 +304,7 @@
 // toolchains. Building a registry of 2,000 values of 200 random bytes each,
 // once in New, allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s
 // on Go 1.23.12 (largest of five runs, measured with the long-mask
-// size check that PR 31 added, load about 4); the memory the registry keeps was not
+// size check, load about 4); the memory the registry keeps was not
 // measured.
 //
 // # Known limits
