@@ -25,6 +25,8 @@ type dataChecks struct {
 	remaining int
 	pointers  map[pointerVisit]pointerTarget
 	path      []pointerVisit
+	// visits counts valueErr calls, so tests can bound the work done.
+	visits int
 }
 
 type dataVisit struct {
@@ -35,6 +37,7 @@ type dataVisit struct {
 }
 
 func (c *dataChecks) valueErr(v reflect.Value, depth int) error {
+	c.visits++
 	before := c.remaining
 	if err := c.charge(1); err != nil {
 		return err
