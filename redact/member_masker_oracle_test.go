@@ -318,3 +318,26 @@ func TestMemberMaskerReadsAQuoteAfterProseAsTextAndAnArrayStringAsAString(t *tes
 		}
 	}
 }
+
+func TestMemberMaskerEndsAnOverCapStringAtItsRealClosingQuote(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 64)
+	object := `{"auth":"` + oracleCanary + `"}`
+	for _, input := range []string{
+		`["` + long + `''\",",` + object + `]`,
+		`["` + long + "\\\n" + object,
+		`["` + long + "\\\r" + object,
+		`["` + long + "\\\r\n" + object,
+		`'tis {'password':'` + oracleCanary + `'}`,
+		`wait, 'tis {'password':'` + oracleCanary + `'}`,
+	} {
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); strings.Contains(got, oracleCanary) {
+				t.Fatalf("cut %d of %q leaked: %q", cut, input, got)
+			}
+		}
+		if got := maskMembers(input, ""); !strings.Contains(got, "***") {
+			t.Errorf("%q kept no mask: %q", input, got)
+		}
+	}
+}

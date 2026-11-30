@@ -49,6 +49,8 @@ type memberMasker struct {
 	// starts: after '[', ',' or '{', or at the start of the input.
 	prev    byte
 	ctxOpen bool
+	// longKey marks a closed run whose decoded name is too long to be a key.
+	longKey bool
 	// outer is the quote of a JSON string too long to hold. It is scanned for
 	// members as text but ends at its own closing quote, whatever started inside.
 	outer    byte
@@ -100,6 +102,8 @@ func (w *memberMasker) step(c byte) {
 // closing quote, closing every key candidate that started inside.
 func (w *memberMasker) endsOuter(c byte) bool {
 	switch {
+	case isLineBreakByte(c):
+		w.outer, w.outerEsc = 0, false
 	case w.outerEsc:
 		w.outerEsc = false
 	case c == '\\':
@@ -110,8 +114,6 @@ func (w *memberMasker) endsOuter(c byte) bool {
 		w.out = append(w.out, c)
 		w.prev = afterValue
 		return true
-	case isLineBreakByte(c):
-		w.outer = 0
 	}
 	return false
 }
@@ -154,6 +156,7 @@ func (w *memberMasker) text(c byte) {
 		w.held[0], w.heldLen, w.state, w.quote = c, 1, memberKey, c
 		w.keyEsc, w.keyEscaped = false, false
 		w.ctxOpen = w.prev == 0 || w.prev == '[' || w.prev == ',' || w.prev == '{'
+		w.longKey = false
 		return
 	}
 	w.out = append(w.out, c)
@@ -210,10 +213,7 @@ func (w *memberMasker) closeKey(c byte) {
 			w.abandon(c)
 			return
 		}
-		w.keyEnd = w.heldLen
-		w.hold(c)
-		w.releaseString()
-		return
+		w.longKey = true
 	}
 	w.keyEnd = w.heldLen
 	w.hold(c)
@@ -222,21 +222,30 @@ func (w *memberMasker) closeKey(c byte) {
 
 func (w *memberMasker) afterKey(c byte) {
 	switch {
-	case c == ':':
+	case c == ':' && !w.longKey:
 		name := decodeMemberName(string(w.held[1:w.keyEnd]))
 		w.sensitive = memberCredentialName(name)
 		w.out = append(append(w.out, w.held[:w.heldLen]...), c)
 		w.heldLen, w.state = 0, memberBeforeValue
 	case isMemberSpace(c) && w.heldLen < memberHeldCap:
 		w.hold(c)
-	case isMemberSpace(c):
+	case isMemberSpace(c) && !w.longKey:
 		w.commitKey(c)
-	case w.ctxOpen:
-		w.releaseString()
-		w.step(c)
 	default:
-		w.abandon(c)
+		w.endRun(c)
 	}
+}
+
+// endRun reads c after a closed run that is not a key. Where a JSON string
+// starts and a delimiter follows, the run was a string and ends at its quote.
+// Anything else leaves it unknown, so its bytes are read again as text.
+func (w *memberMasker) endRun(c byte) {
+	if w.ctxOpen && isMemberEnd(c) {
+		w.releaseString()
+		w.dispatch(c)
+		return
+	}
+	w.abandon(c)
 }
 
 // commitKey ends the hold on a key whose blank run before ':' filled the held
@@ -248,7 +257,7 @@ func (w *memberMasker) commitKey(c byte) {
 	w.sensitive = memberCredentialName(name)
 	w.out = append(w.out, w.held[:w.heldLen]...)
 	w.heldLen, w.state = 0, memberLongSeparator
-	w.step(c)
+	w.dispatch(c)
 }
 
 func (w *memberMasker) longSeparator(c byte) {
@@ -260,14 +269,14 @@ func (w *memberMasker) longSeparator(c byte) {
 		w.state = memberBeforeValue
 	default:
 		w.state = memberText
-		w.step(c)
+		w.dispatch(c)
 	}
 }
 
 // abandon gives up a key candidate and reads c after it.
 func (w *memberMasker) abandon(c byte) {
 	w.release()
-	w.step(c)
+	w.dispatch(c)
 }
 
 // release gives up a key candidate: its opening quote is plain text and the
@@ -309,7 +318,7 @@ func (w *memberMasker) beforeValue(c byte) {
 		w.quote, w.esc, w.state = c, false, memberPublicString
 	case !w.sensitive || isMemberEnd(c):
 		w.state = memberText
-		w.step(c)
+		w.dispatch(c)
 	default:
 		w.begin(c)
 	}
@@ -322,7 +331,7 @@ func (w *memberMasker) publicString(c byte) {
 	switch {
 	case isLineBreakByte(c):
 		w.state = memberText
-		w.step(c)
+		w.dispatch(c)
 	case w.esc:
 		w.esc = false
 		w.out = append(w.out, c)
@@ -357,7 +366,7 @@ func (w *memberMasker) begin(c byte) {
 func (w *memberMasker) value(c byte) {
 	if w.endsBare(c) || w.endsString(c) {
 		w.esc, w.state = false, memberText
-		w.step(c)
+		w.dispatch(c)
 		return
 	}
 	switch {
