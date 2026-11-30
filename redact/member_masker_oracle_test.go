@@ -424,3 +424,31 @@ func TestMemberMaskerKeepsBracketsInAnOverLongStringOutOfTheContainers(t *testin
 		}
 	}
 }
+
+func TestMemberMaskerKeepsBracketsBeforeALineBreakOutOfTheContainers(t *testing.T) {
+	t.Parallel()
+	blanks := strings.Repeat(" ", 800)
+	a := strings.Repeat("a", 64)
+	run := `"'auth':'` + oracleCanary + `\u0061` + strings.Repeat("a", 54) + `"`
+	for _, br := range []string{"\n", "\r", "\r\n"} {
+		forward := `["` + a + `'{` + br + `,` + run + blanks + `]`
+		for cut := range len(forward) + 1 {
+			if got := maskMembers(
+				forward[:cut],
+				forward[cut:],
+			); strings.Contains(
+				got,
+				oracleCanary,
+			) {
+				t.Fatalf("break %q cut %d of the forward input leaked: %q", br, cut, got)
+			}
+		}
+		reverse := `{"z":["` + a + `']]` + br + `],` + run + blanks + `:"keep","auth":"` + oracleCanary + `"}`
+		want := strings.Replace(reverse, `,"auth":"`+oracleCanary+`"`, `,"auth":"***"`, 1)
+		for cut := range len(reverse) + 1 {
+			if got := maskMembers(reverse[:cut], reverse[cut:]); got != want {
+				t.Fatalf("break %q cut %d of the reverse input: %q, want %q", br, cut, got, want)
+			}
+		}
+	}
+}

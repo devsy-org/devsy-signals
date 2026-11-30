@@ -149,8 +149,24 @@ func (w *memberMasker) drain() {
 }
 
 func (w *memberMasker) step(c byte) {
-	if w.outer == 0 || !w.endsOuter(c) {
+	if w.outer == 0 {
 		w.dispatch(c)
+		return
+	}
+	if w.endsOuter(c) {
+		return
+	}
+	if w.outer != 0 {
+		w.dispatch(c)
+		return
+	}
+	// A line break ended the string. Its pending inner text is read again
+	// first, so the brackets in it are dropped with the rest of the string.
+	saved := w.outerContainers
+	w.dispatch(c)
+	w.outerContainers = saved
+	if w.outer == 0 {
+		w.containers = saved
 	}
 }
 
@@ -160,7 +176,6 @@ func (w *memberMasker) endsOuter(c byte) bool {
 	switch {
 	case isLineBreakByte(c):
 		w.outer, w.outerEsc = 0, false
-		w.containers = w.outerContainers
 	case w.outerEsc:
 		w.outerEsc = false
 	case c == '\\':
