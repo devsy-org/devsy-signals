@@ -18,6 +18,17 @@ type Redactor struct {
 	maxLength     int
 	mask          string
 	foldedHeaders bool
+	// patternBytes holds every byte of every pattern, in both ASCII cases.
+	patternBytes *[256]bool
+	// probe marks a copy whose mask only measures an output, and sized a copy
+	// whose output a SanitizeJSON check has already bounded. Documents nested
+	// in a string either redacts take the output as it comes: a check of their
+	// own would repeat every pass of the check above them at each level, and
+	// the work would multiply with the levels.
+	probe, sized bool
+	// noReuse makes a checked string be redacted a second time with the real
+	// mask, as before the probe output was reused. Tests compare the two.
+	noReuse bool
 }
 
 func New(opts Options) *Redactor {
@@ -125,6 +136,13 @@ func (r *Redactor) ContainsValue(value string) bool {
 	return false
 }
 
+func markPatternByte(bytes *[256]bool, c byte) {
+	bytes[c] = true
+	if isLetter(c) {
+		bytes[c|0x20], bytes[c&^0x20] = true, true
+	}
+}
+
 func newRedactor(values []string, mask string) *Redactor {
 	r := &Redactor{values: values, mask: mask}
 	if len(values) == 0 {
@@ -132,8 +150,12 @@ func newRedactor(values []string, mask string) *Redactor {
 	}
 	patterns, folded := foldedPatternSet(values)
 	r.matcher = newByteMatcher(patterns, folded)
+	r.patternBytes = new([256]bool)
 	for _, pattern := range patterns {
 		r.maxLength = max(r.maxLength, len(pattern))
+		for i := range len(pattern) {
+			markPatternByte(r.patternBytes, pattern[i])
+		}
 	}
 	return r
 }
