@@ -265,9 +265,23 @@ func (w *memberMasker) endRun(c byte) {
 // the colon, however long the run is, and a public one still has its string
 // value copied whole.
 func (w *memberMasker) commitKey(c byte) {
+	if w.longKey {
+		w.commitLongKey(c)
+		return
+	}
 	w.sensitive = w.keyIsSensitive()
 	w.out = append(w.out, w.held[:w.heldLen]...)
 	w.heldLen, w.state = 0, memberLongSeparator
+	w.dispatch(c)
+}
+
+// commitLongKey ends the hold on a closed run too long to be a key whose
+// blanks filled the held bytes. It may be a string in an array, so its inside
+// is read again before the blanks are passed on, and a colon after them still
+// makes it a public key.
+func (w *memberMasker) commitLongKey(c byte) {
+	w.releaseString()
+	w.sensitive, w.state = false, memberLongSeparator
 	w.dispatch(c)
 }
 

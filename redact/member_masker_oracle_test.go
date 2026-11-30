@@ -360,3 +360,20 @@ func TestMemberMaskerTreatsAClosedOverLongKeyAsAPublicKey(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberMaskerReadsAnOverLongArrayStringAfterLongBlanks(t *testing.T) {
+	t.Parallel()
+	run := `"'auth':'` + oracleCanary + `\u0061` + strings.Repeat("a", 54) + `"`
+	for _, input := range []string{
+		`[` + run + strings.Repeat(" ", 800) + `]`,
+		`["x", ` + run + strings.Repeat(" ", 800) + `]`,
+		`[` + run + strings.Repeat(" ", 800) + `,"y"]`,
+	} {
+		for cut := range len(input) + 1 {
+			got := maskMembers(input[:cut], input[cut:])
+			if strings.Contains(got, oracleCanary) || !strings.Contains(got, "***") {
+				t.Fatalf("cut %d of %q: %q", cut, input, got)
+			}
+		}
+	}
+}
