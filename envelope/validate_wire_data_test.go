@@ -109,8 +109,8 @@ func TestValidateDataKeepsJSONScalars(t *testing.T) {
 	checkWireFragments(t, mustMarshalJSON(t, e), `"payload":[1.5,-2,3,true,null,1e400,"YWI="]`)
 }
 
-// Walking each shared map again allocates an iterator, so allocations per
-// call count the visits and do not depend on runner speed. Without the memo
+// Revisiting shared map entries allocates, so allocations per call follow the
+// number of visits and do not depend on runner speed. Without the memo
 // this record costs about 32,000 allocations; with it, under 100. The count
 // is averaged over many calls so that other parallel tests add little.
 func TestValidateSharedData(t *testing.T) {
