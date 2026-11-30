@@ -158,7 +158,11 @@ func (g oracleDocument) value(depth int) (text string, value, want any) {
 			return text, value, want
 		}
 		item, v, w := g.object(depth - 1)
-		return "[" + item + "," + g.gap() + "1]", []any{v, float64(1)}, []any{w, float64(1)}
+		const quoted = `"'","it's \"q\" '"`
+		head := []any{"'", `it's "q" '`}
+		return "[" + quoted + "," + g.gap() + item + "," + g.gap() + "1]",
+			append(append([]any{}, head...), v, float64(1)),
+			append(append([]any{}, head...), w, float64(1))
 	}
 	text, value = g.scalar()
 	return text, value, value
@@ -237,7 +241,13 @@ func TestMemberMaskerReadsQuotesInPublicStringValuesAsText(t *testing.T) {
 					got,
 					oracleCanary,
 				) {
-					t.Errorf("%d byte gap, cut %d: %q leaked: %q", len(gap), cut, input[:40], got)
+					t.Errorf(
+						"%d byte gap, cut %d: %q leaked: %q",
+						len(gap),
+						cut,
+						input[:min(40, len(input))],
+						got,
+					)
 				}
 			}
 		}
@@ -254,5 +264,34 @@ func TestMemberMaskerKeepsTheLineBreakAfterABackslashInAnUnterminatedValue(t *te
 				t.Fatalf("cut %d of %q: %q, want %q", cut, input, got, want)
 			}
 		}
+	}
+}
+
+func TestMemberMaskerKeepsAQuoteInAnArrayStringInsideThatString(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{
+		`["'':'",{"auth":"` + oracleCanary + `"}]`,
+		`{"a":["'"],"auth":"':` + oracleCanary + `"}`,
+		`{"a":["x'","y'"],"password":"` + oracleCanary + `"}`,
+		`['"', {'token': '` + oracleCanary + `'}]`,
+		`it's "fine" and they're "ok" {"secret":"` + oracleCanary + `"}`,
+	} {
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); strings.Contains(got, oracleCanary) {
+				t.Fatalf("cut %d of %q leaked: %q", cut, input, got)
+			}
+		}
+	}
+}
+
+func TestMemberMaskerStillMasksAMemberInsideAQuotedString(t *testing.T) {
+	t.Parallel()
+	input := `body='{"password":"` + oracleCanary + `"}' done`
+	if got := maskMembers(
+		input,
+		"",
+	); strings.Contains(got, oracleCanary) ||
+		!strings.HasSuffix(got, "' done") {
+		t.Errorf("%q gave %q", input, got)
 	}
 }

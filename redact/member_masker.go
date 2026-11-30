@@ -62,13 +62,19 @@ func (w *memberMasker) write(text string) string {
 // again as text, since a later quote inside it may start a real member.
 func (w *memberMasker) flush() string {
 	w.out = w.out[:0]
+	w.drain()
+	result := string(w.out)
+	w.out = w.out[:0]
+	return result
+}
+
+// drain reads a pending key candidate again as text until none is left, and
+// ends any member the candidate started.
+func (w *memberMasker) drain() {
 	for w.heldLen > 0 {
 		w.release()
 	}
 	w.state = memberText
-	result := string(w.out)
-	w.out = w.out[:0]
-	return result
 }
 
 func (w *memberMasker) step(c byte) {
@@ -133,7 +139,9 @@ func (w *memberMasker) keyLimit() int {
 // masker gives up on is given up on too, so an escape cannot lengthen a key.
 func (w *memberMasker) closeKey(c byte) {
 	if len(decodeMemberName(string(w.held[1:w.heldLen]))) > maxMemberKey {
-		w.abandon(c)
+		w.keyEnd = w.heldLen
+		w.hold(c)
+		w.releaseString()
 		return
 	}
 	w.keyEnd = w.heldLen
@@ -153,7 +161,8 @@ func (w *memberMasker) afterKey(c byte) {
 	case isMemberSpace(c):
 		w.commitKey(c)
 	default:
-		w.abandon(c)
+		w.releaseString()
+		w.step(c)
 	}
 }
 
@@ -198,6 +207,23 @@ func (w *memberMasker) release() {
 	for _, b := range rest[:n] {
 		w.step(b)
 	}
+}
+
+// releaseString gives up a quoted run that closed but is not followed by a
+// colon. Its inside is read again, since it may hold a member, but nothing
+// that starts there may reach past the closing quote: the quote ends the
+// string, so a quote inside it never pairs with one after it.
+func (w *memberMasker) releaseString() {
+	var held [memberHeldCap]byte
+	n := copy(held[:], w.held[:w.heldLen])
+	keyEnd := w.keyEnd
+	w.heldLen, w.state = 0, memberText
+	w.out = append(w.out, held[0])
+	for _, b := range held[1:keyEnd] {
+		w.step(b)
+	}
+	w.drain()
+	w.out = append(w.out, held[keyEnd:n]...)
 }
 
 func (w *memberMasker) beforeValue(c byte) {
