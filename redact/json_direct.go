@@ -21,6 +21,17 @@ func (s *jsonSanitizer) redactSized(value string) string {
 	return sized.Redact(value)
 }
 
+// redactChecked redacts a string, copying the redactor only when a check
+// bounded the output: with a short mask the output is bounded by the input, and
+// the copy that marks nested strings as sized would only cost an allocation per
+// string.
+func (s *jsonSanitizer) redactChecked(value string) string {
+	if s.redactsDirectly() {
+		return s.r.Redact(value)
+	}
+	return s.redactSized(value)
+}
+
 func (s *jsonSanitizer) str(value string) string {
 	if s.r.matchesString(value) {
 		return s.mask()
@@ -32,7 +43,7 @@ func (s *jsonSanitizer) str(value string) string {
 	}
 	out := s.reuse
 	if !s.hasReuse || (s.r != nil && s.r.noReuse) {
-		out = s.redactSized(value)
+		out = s.redactChecked(value)
 	}
 	s.left -= jsonStringLen(out)
 	return out
