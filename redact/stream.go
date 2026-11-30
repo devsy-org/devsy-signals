@@ -42,7 +42,36 @@ func NewStream(redactor *Redactor) *Stream {
 	if redactor == nil {
 		redactor = &Redactor{}
 	}
-	return &Stream{base: redactor}
+	return &Stream{base: redactor.streamSafe()}
+}
+
+// streamSafe returns a redactor whose mask the member stage cannot read as
+// JSON syntax. That stage sees the mask the record rules wrote, and a mask
+// such as "[" would open an array there and swallow the text after it, so a
+// mask with an unbalanced bracket is replaced by the default mask.
+func (r *Redactor) streamSafe() *Redactor {
+	if !unsafeStreamMask(r.Mask()) {
+		return r
+	}
+	safe := *r
+	safe.mask = defaultMask
+	return &safe
+}
+
+func unsafeStreamMask(mask string) bool {
+	var open []byte
+	for i := range len(mask) {
+		switch c := mask[i]; c {
+		case '[', '{':
+			open = append(open, c)
+		case ']', '}':
+			if len(open) == 0 || open[len(open)-1] != c-2 {
+				return true
+			}
+			open = open[:len(open)-1]
+		}
+	}
+	return len(open) > 0
 }
 
 func (s *Stream) RedactChunk(chunk string) string {

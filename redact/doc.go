@@ -91,14 +91,6 @@
 // stable across patch releases; a new shape is added only in a minor release,
 // with entries in fixtures/redact/token_shapes.json.
 //
-// # Streams
-//
-// Stream takes chunks of any size and gives the same output however the
-// input is split.
-//
-// A record is a line. A record is held up to 64 KiB; a longer one is masked
-// whole.
-//
 // A private key block runs from a BEGIN line to an END line. The labels are
 // matched anywhere in a line, not only at its start, as the text scanner
 // matches every other shape: text before BEGIN on its line is kept, and text
@@ -119,6 +111,17 @@
 // keys and certificates are not masked. Redact masks a block, from BEGIN
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
+//
+// # Streams
+//
+// Stream takes chunks of any size and gives the same output however the
+// input is split.
+//
+// A record is a line. A record is held up to 64 KiB; a longer one is masked
+// whole.
+//
+// A Stream reads the mask it is given as text the member masker may see, so
+// a mask with an unbalanced bracket is replaced by the default mask.
 //
 // A member masker runs on the stream output, after the record rules. It masks
 // the value under any credential-word key in JSON-looking text, byte by byte:

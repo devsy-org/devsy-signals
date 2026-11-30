@@ -21,6 +21,14 @@ func requireStreamHidesCanary(t *testing.T, label, input string) {
 			t.Fatalf("%s: cut %d leaked: %q", label, cut, got)
 		}
 	}
+	stream := NewStream(redactor)
+	var bytewise strings.Builder
+	for i := range len(input) {
+		bytewise.WriteString(stream.RedactChunk(input[i : i+1]))
+	}
+	if got := bytewise.String() + stream.Flush(); strings.Contains(got, oracleCanary) {
+		t.Fatalf("%s: one-byte chunks leaked: %q", label, got)
+	}
 }
 
 func TestStreamMasksACredentialKeyTooLongForTheMemberMasker(t *testing.T) {
@@ -33,21 +41,25 @@ func TestStreamMasksACredentialKeyTooLongForTheMemberMasker(t *testing.T) {
 	values := []string{`"` + oracleCanary + `"`, oracleCanary, `{"x":"` + oracleCanary + `"}`}
 	for _, name := range names {
 		for _, value := range values {
-			requireStreamHidesCanary(t, "name "+name[:12], `{"`+name+`":`+value+`}`+"\n")
-			requireStreamHidesCanary(t, "line "+name[:12], `"`+name+`": `+value+"\r\n")
+			for _, br := range []string{"\n", "\r\n", "\r"} {
+				requireStreamHidesCanary(t, "name "+name[:12], `{"`+name+`":`+value+`}`+br)
+				requireStreamHidesCanary(t, "line "+name[:12], `"`+name+`": `+value+br)
+			}
 		}
 	}
 }
 
 func TestStreamMasksAJSONObjectEscapedInsideAString(t *testing.T) {
 	t.Parallel()
-	inputs := []string{
-		`{"payload":"{\"password\":\"` + oracleCanary + `\"}"}` + "\n",
-		`{"msg":"x {\"auth\":\"` + oracleCanary + `\"} y"}` + "\n",
-		`{"a":["{\"token\":\"` + oracleCanary + `\"}"]}` + "\r\n",
-		`'{"payload":"{\"cookie\":\"` + oracleCanary + `\"}"}'` + "\n",
+	bodies := []string{
+		`{"payload":"{\"password\":\"` + oracleCanary + `\"}"}`,
+		`{"msg":"x {\"auth\":\"` + oracleCanary + `\"} y"}`,
+		`{"a":["{\"token\":\"` + oracleCanary + `\"}"]}`,
+		`'{"payload":"{\"cookie\":\"` + oracleCanary + `\"}"}'`,
 	}
-	for _, input := range inputs {
-		requireStreamHidesCanary(t, input[:20], input)
+	for _, body := range bodies {
+		for _, br := range []string{"\n", "\r\n", "\r"} {
+			requireStreamHidesCanary(t, body[:20], body+br)
+		}
 	}
 }
