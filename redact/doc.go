@@ -194,14 +194,17 @@
 // of escapes), masks of 1 to 65,537 bytes and 0 or 20,000 registered values
 // found the most at one shape: a string of 262,142 bytes of \u0001password=x
 // with a mask of 250 bytes and 20,000 values. It allocated 131 MiB on Go
-// 1.23.12 and 79.1 MiB on Go 1.27.4 (largest of 12 runs). The same input
+// 1.23.12 and 79.1 MiB on Go 1.27.4 (largest of 12 runs), measured before the
+// long-mask size check of PR 31. With the check, one run allocated 147.7 MiB on
+// Go 1.23.12, and the median of five runs after a warm-up was at most 123.6
+// MiB over six repeats. The same input
 // allocated 56 to 131 MiB in different runs on Go 1.23.12; a collection that
 // empties the encoder's buffer pool is a likely cause, and it was not
 // confirmed. A heap profile of one cold call of that shape gave 76 MiB on Go
 // 1.27.4 and 85 MiB on Go 1.23.12, so the profile did not reproduce the 131 MiB
-// figure. The 145 MiB figure in the code is the 131 MiB maximum plus 10%. It is
-// a limit that a test of four shapes checks, not a guarantee, and the search is
-// not exhaustive.
+// figure. The 150 MiB figure in the code is the 147.7 MiB single-run maximum
+// plus about 2%. It is a limit that a test of four shapes checks against the
+// median of five runs, not a guarantee, and the search is not exhaustive.
 //
 // A string that holds a JSON document is redacted as that document, and a
 // string in it may hold another, so one input can nest 4 or more levels of

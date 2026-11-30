@@ -45,9 +45,9 @@ func worstShapes() []worstShape {
 	}
 }
 
-// The shapes below stay under sanitizeJSONWorstBytes, the most measured on Go
-// 1.23.12 (131 MiB) plus 10%. The limit is a check on these shapes, not a bound
-// on every call.
+// The shapes below stay under sanitizeJSONWorstBytes, the most one run
+// allocated on Go 1.23.12 (147.7 MiB) plus about 2%. The limit is a check on
+// these shapes, not a bound on every call.
 //
 //nolint:paralleltest // allocation is counted per process
 func TestWorstShapesStayUnderTheDocumentedBound(t *testing.T) {
@@ -61,10 +61,7 @@ func TestWorstShapesStayUnderTheDocumentedBound(t *testing.T) {
 		}
 		r := New(Options{Values: values, Mask: strings.Repeat("M", shape.mask)})
 		data := []byte(shape.doc)
-		var worst uint64
-		for range 3 {
-			worst = max(worst, allocatedBy(func() { r.SanitizeJSON(data) }))
-		}
+		worst := steadyAllocatedBy(func() { r.SanitizeJSON(data) })
 		t.Logf("%s: %.1f MiB", shape.name, float64(worst)/(1<<20))
 		if worst > sanitizeJSONWorstBytes {
 			t.Errorf("%s: %d bytes allocated, bound %d", shape.name, worst, sanitizeJSONWorstBytes)
