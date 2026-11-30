@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/devsy-org/devsy-signals/envelope"
@@ -110,15 +109,31 @@ func TestValidateDataKeepsJSONScalars(t *testing.T) {
 	checkWireFragments(t, mustMarshalJSON(t, e), `"payload":[1.5,-2,3,true,null,1e400,"YWI="]`)
 }
 
+// Walking each shared map again allocates an iterator, so allocations per
+// call count the visits and do not depend on runner speed. Without the memo
+// this record costs about 32,000 allocations; with it, under 100. The count
+// is averaged over many calls so that other parallel tests add little.
 func TestValidateSharedData(t *testing.T) {
 	t.Parallel()
+	const maxAllocs = 1000
 	e := resultRecord(t)
 	e.Data["payload"] = sharedData(18)
-	start := time.Now()
 	checkVerdict(t, "Validate shared data", e.Validate(), envelope.ErrTooLarge)
-	if elapsed := time.Since(start); elapsed > 5*time.Millisecond {
-		t.Errorf("validation took %v, want under 5ms", elapsed)
+
+	e.Data["payload"] = sharedMapData(18)
+	checkVerdict(t, "Validate shared maps", e.Validate(), envelope.ErrTooLarge)
+	result := testing.Benchmark(func(b *testing.B) {
+		b.Helper()
+		b.ReportAllocs()
+		for range b.N {
+			_ = e.Validate()
+		}
+	})
+	if allocs := result.AllocsPerOp(); allocs > maxAllocs {
+		t.Errorf("Validate shared maps made %d allocations per call, want at most %d",
+			allocs, maxAllocs)
 	}
+
 	e.Data["payload"] = sharedData(12)
 	checkDataRoundTripVerdict(t, e, nil)
 }
@@ -139,6 +154,14 @@ func sharedData(levels int) any {
 	var node any = "leaf"
 	for range levels {
 		node = []any{node, node}
+	}
+	return node
+}
+
+func sharedMapData(levels int) any {
+	var node any = "leaf"
+	for range levels {
+		node = map[string]any{"a": node, "b": node}
 	}
 	return node
 }
