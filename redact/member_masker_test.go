@@ -102,12 +102,12 @@ func TestMemberMaskerKeepsAfterPartialCandidate(t *testing.T) {
 	}
 }
 
-func TestMemberMaskerCustomMaskStaysValidJSON(t *testing.T) {
+func TestMemberMaskerUsesTheStreamMask(t *testing.T) {
 	t.Parallel()
-	r := New(Options{Mask: "a\"b"})
+	r := New(Options{Mask: "a-b"})
 	got := streamRuns(t, func() *Stream { return NewStream(r) }, "app | {'token': 'x', \"n\": 1}\n")
-	if !strings.Contains(got, `"token": "a\"b"`) && !strings.Contains(got, `'token': "a\"b"`) {
-		t.Fatalf("mask was not JSON encoded: %q", got)
+	if !strings.Contains(got, `"token": "a-b"`) && !strings.Contains(got, `'token': "a-b"`) {
+		t.Fatalf("mask was not used: %q", got)
 	}
 }
 

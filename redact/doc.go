@@ -120,8 +120,20 @@
 // A record is a line. A record is held up to 64 KiB; a longer one is masked
 // whole.
 //
-// A Stream reads the mask it is given as text the member masker may see, so
-// a mask with an unbalanced bracket is replaced by the default mask.
+// A Stream reads the mask it is given as text the member masker may see, so a
+// mask with a quote, a comma, a colon, a space or a control byte, a bracket
+// that does not pair, or more than 64 bytes is replaced by the default mask.
+//
+// A Stream does not follow a private key block across records. A multi-line
+// private key through a Stream has only its BEGIN line masked; the body and END
+// lines pass through. A BEGIN, body and END on one line is masked. One-shot
+// Redact masks the whole block. Do not pass key material through a Stream until
+// block following is added.
+//
+// A Stream also does not join folded headers or give the one-shot output for a
+// plain line over the record limit; those arrive in later changes. Its
+// guarantee is that the output does not depend on how the input is split into
+// chunks.
 //
 // A member masker runs on the stream output, after the record rules. It masks
 // the value under any credential-word key in JSON-looking text, byte by byte:

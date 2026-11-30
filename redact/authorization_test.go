@@ -60,7 +60,8 @@ func TestJSONMaskAndNumberPrecision(t *testing.T) {
 	if string(decoded["number"]) != "9007199254740993" {
 		t.Fatal("an unmasked integer lost precision")
 	}
-	assertAllStreamCuts(t, r, input, got)
+	plain := New(Options{})
+	assertAllStreamCuts(t, plain, input, plain.Redact(input))
 }
 
 func TestRegisteredJSONCompositeAndWireForms(t *testing.T) {

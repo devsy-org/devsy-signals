@@ -6,7 +6,10 @@ import (
 )
 
 // streamLineLimit bounds one record, which may span several lines.
-const streamLineLimit = 64 * 1024
+const (
+	streamLineLimit = 64 * 1024
+	streamMaskLimit = 64
+)
 
 type Stream struct {
 	mu        sync.Mutex
@@ -45,10 +48,11 @@ func NewStream(redactor *Redactor) *Stream {
 	return &Stream{base: redactor.streamSafe()}
 }
 
-// streamSafe returns a redactor whose mask the member stage cannot read as
-// JSON syntax. That stage sees the mask the record rules wrote, and a mask
-// such as "[" would open an array there and swallow the text after it, so a
-// mask with an unbalanced bracket is replaced by the default mask.
+// streamSafe returns a redactor whose mask the member stage reads as plain
+// text. That stage sees the mask the record rules wrote, and a mask with a
+// quote, a comma, a colon, a space, a bracket that does not pair, or a length
+// over streamMaskLimit would change its state and drop the text after it, so
+// such a mask is replaced by the default mask.
 func (r *Redactor) streamSafe() *Redactor {
 	if !unsafeStreamMask(r.Mask()) {
 		return r
@@ -59,19 +63,45 @@ func (r *Redactor) streamSafe() *Redactor {
 }
 
 func unsafeStreamMask(mask string) bool {
+	if len(mask) > streamMaskLimit {
+		return true
+	}
 	var open []byte
 	for i := range len(mask) {
-		switch c := mask[i]; c {
-		case '[', '{':
-			open = append(open, c)
-		case ']', '}':
-			if len(open) == 0 || open[len(open)-1] != c-2 {
-				return true
-			}
-			open = open[:len(open)-1]
+		c := mask[i]
+		if streamSyntaxByte(c) {
+			return true
+		}
+		var ok bool
+		if open, ok = trackBrackets(open, c); !ok {
+			return true
 		}
 	}
 	return len(open) > 0
+}
+
+// streamSyntaxByte reports a byte the member stage reads as syntax, not text.
+func streamSyntaxByte(c byte) bool {
+	switch c {
+	case '"', '\'', '\\', ',', ':', ' ', 0x7f:
+		return true
+	}
+	return c < ' '
+}
+
+// trackBrackets pushes an opening bracket and pops a matching closing one, and
+// reports false for a closing bracket with no partner.
+func trackBrackets(open []byte, c byte) ([]byte, bool) {
+	switch c {
+	case '[', '{':
+		return append(open, c), true
+	case ']', '}':
+		if len(open) == 0 || open[len(open)-1] != c-2 {
+			return open, false
+		}
+		return open[:len(open)-1], true
+	}
+	return open, true
 }
 
 func (s *Stream) RedactChunk(chunk string) string {
@@ -139,8 +169,7 @@ func (s *Stream) ingest(text string, delimiter byte) {
 }
 
 // buffer holds the record in s.line up to streamLineLimit. A record the line
-// cannot hold is masked whole, but a private key BEGIN inside it must still
-// open a block, so from then on a rolling matcher sees every byte instead.
+// cannot hold is dropped here and masked whole.
 func (s *Stream) buffer(text string) {
 	switch {
 	case len(text) > streamLineLimit-len(s.line):
