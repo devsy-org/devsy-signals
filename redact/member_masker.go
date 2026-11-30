@@ -22,6 +22,48 @@ const (
 	memberPublicString         // copying a string value of a key that is not a credential
 )
 
+// memberContainers is the kind of each open bracket seen in text, one bit per
+// level, set for an object. Levels past its size read as arrays.
+type memberContainers struct {
+	bits  [4]uint64
+	depth int
+}
+
+func (m *memberContainers) push(object bool) {
+	if m.depth < len(m.bits)*64 {
+		bit := uint64(1) << (m.depth % 64)
+		if object {
+			m.bits[m.depth/64] |= bit
+		} else {
+			m.bits[m.depth/64] &^= bit
+		}
+	}
+	m.depth++
+}
+
+func (m *memberContainers) pop() {
+	if m.depth > 0 {
+		m.depth--
+	}
+}
+
+func (m *memberContainers) inObject() bool {
+	top := m.depth - 1
+	return top >= 0 && top < len(m.bits)*64 && m.bits[top/64]&(1<<(top%64)) != 0
+}
+
+// track follows brackets in text outside strings.
+func (m *memberContainers) track(c byte) {
+	switch c {
+	case '{':
+		m.push(true)
+	case '[':
+		m.push(false)
+	case '}', ']':
+		m.pop()
+	}
+}
+
 // memberMasker replaces the value of every quoted key whose name holds a
 // credential word, keeping the key and the punctuation. It reads bytes, so a
 // member is found after any prefix, alone on a line, in pretty JSON or in a
@@ -62,6 +104,10 @@ type memberMasker struct {
 	// members as text but ends at its own closing quote, whatever started inside.
 	outer    byte
 	outerEsc bool
+	// containers tracks the open brackets seen in text, and keyPos tells that
+	// the candidate being held opened where an object key starts.
+	containers memberContainers
+	keyPos     bool
 }
 
 // afterValue stands for the end of a string or a value in prev.
@@ -163,10 +209,12 @@ func (w *memberMasker) text(c byte) {
 		w.held[0], w.heldLen, w.state, w.quote = c, 1, memberKey, c
 		w.keyEsc, w.keyEscaped = false, false
 		w.ctxOpen = w.prev == 0 || w.prev == '[' || w.prev == ',' || w.prev == '{'
+		w.keyPos = w.ctxOpen && w.containers.inObject()
 		w.longKey = false
 		return
 	}
 	w.out = append(w.out, c)
+	w.containers.track(c)
 	if !isMemberSpace(c) {
 		w.prev = c
 	}
@@ -276,11 +324,16 @@ func (w *memberMasker) commitKey(c byte) {
 }
 
 // commitLongKey ends the hold on a closed run too long to be a key whose
-// blanks filled the held bytes. It may be a string in an array, so its inside
-// is read again before the blanks are passed on, and a colon after them still
-// makes it a public key.
+// blanks filled the held bytes. Where an object key starts it is passed on as
+// it is. Elsewhere it may be a string in an array, so its inside is read again
+// first. A colon after the blanks still makes it a public key.
 func (w *memberMasker) commitLongKey(c byte) {
-	w.releaseString()
+	if w.keyPos {
+		w.out = append(w.out, w.held[:w.heldLen]...)
+		w.heldLen = 0
+	} else {
+		w.releaseString()
+	}
 	w.sensitive, w.state = false, memberLongSeparator
 	w.dispatch(c)
 }
@@ -324,12 +377,14 @@ func (w *memberMasker) releaseString() {
 	var held [memberHeldCap]byte
 	n := copy(held[:], w.held[:w.heldLen])
 	keyEnd := w.keyEnd
+	outer, outerEsc, containers := w.outer, w.outerEsc, w.containers
 	w.heldLen, w.state = 0, memberText
 	w.out = append(w.out, held[0])
 	for _, b := range held[1:keyEnd] {
 		w.dispatch(b)
 	}
 	w.drain()
+	w.outer, w.outerEsc, w.containers = outer, outerEsc, containers
 	w.out = append(w.out, held[keyEnd:n]...)
 	w.prev = afterValue
 }

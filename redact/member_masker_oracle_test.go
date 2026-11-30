@@ -377,3 +377,30 @@ func TestMemberMaskerReadsAnOverLongArrayStringAfterLongBlanks(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberMaskerKeepsReplayStateAndObjectKeysApart(t *testing.T) {
+	t.Parallel()
+	blanks := strings.Repeat(" ", 800)
+	long := strings.Repeat("a", 65)
+	arrayInput := `['\u0061["` + long + `'` + blanks + `,{"auth":"` + oracleCanary + `"}]`
+	for cut := range len(arrayInput) + 1 {
+		if got := maskMembers(
+			arrayInput[:cut],
+			arrayInput[cut:],
+		); strings.Contains(
+			got,
+			oracleCanary,
+		) {
+			t.Fatalf("cut %d of the array input leaked: %q", cut, got)
+		}
+	}
+	for _, head := range []string{`{`, `{"z":1,`, "{\n  "} {
+		input := head + `"'auth':'x'\u0061` + long + `"` + blanks + `:"keep","auth":"` + oracleCanary + `"}`
+		want := strings.Replace(input, `"`+oracleCanary+`"`, `"***"`, 1)
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); got != want {
+				t.Fatalf("cut %d of %q: %q, want %q", cut, input, got, want)
+			}
+		}
+	}
+}
