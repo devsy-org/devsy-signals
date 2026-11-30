@@ -44,7 +44,19 @@ type memberMasker struct {
 	// keyEscaped is set when the key holds a backslash.
 	keyEscaped bool
 	sensitive  bool
+	// prev is the last byte of text outside strings that was not a blank, and
+	// ctxOpen tells that the candidate being held opened where a JSON string
+	// starts: after '[', ',' or '{', or at the start of the input.
+	prev    byte
+	ctxOpen bool
+	// outer is the quote of a JSON string too long to hold. It is scanned for
+	// members as text but ends at its own closing quote, whatever started inside.
+	outer    byte
+	outerEsc bool
 }
+
+// afterValue stands for the end of a string or a value in prev.
+const afterValue = 'v'
 
 func (w *memberMasker) write(text string) string {
 	w.out = w.out[:0]
@@ -63,6 +75,7 @@ func (w *memberMasker) write(text string) string {
 func (w *memberMasker) flush() string {
 	w.out = w.out[:0]
 	w.drain()
+	w.outer, w.outerEsc = 0, false
 	result := string(w.out)
 	w.out = w.out[:0]
 	return result
@@ -78,6 +91,46 @@ func (w *memberMasker) drain() {
 }
 
 func (w *memberMasker) step(c byte) {
+	if w.outer == 0 || !w.endsOuter(c) {
+		w.dispatch(c)
+	}
+}
+
+// endsOuter follows the escapes of an over-long JSON string and ends it at its
+// closing quote, closing every key candidate that started inside.
+func (w *memberMasker) endsOuter(c byte) bool {
+	switch {
+	case w.outerEsc:
+		w.outerEsc = false
+	case c == '\\':
+		w.outerEsc = true
+	case c == w.outer:
+		w.outer = 0
+		w.drain()
+		w.out = append(w.out, c)
+		w.prev = afterValue
+		return true
+	case isLineBreakByte(c):
+		w.outer = 0
+	}
+	return false
+}
+
+// enterOuter gives up a held key that grew too long and reads it again as the
+// start of a string whose end is still ahead.
+func (w *memberMasker) enterOuter(c byte) {
+	var rest [memberHeldCap]byte
+	n := copy(rest[:], w.held[1:w.heldLen])
+	w.out = append(w.out, w.held[0])
+	w.heldLen, w.state = 0, memberText
+	w.outer, w.outerEsc = w.held[0], false
+	for _, b := range rest[:n] {
+		w.step(b)
+	}
+	w.step(c)
+}
+
+func (w *memberMasker) dispatch(c byte) {
 	switch w.state {
 	case memberText:
 		w.text(c)
@@ -100,9 +153,13 @@ func (w *memberMasker) text(c byte) {
 	if c == '"' || c == '\'' {
 		w.held[0], w.heldLen, w.state, w.quote = c, 1, memberKey, c
 		w.keyEsc, w.keyEscaped = false, false
+		w.ctxOpen = w.prev == 0 || w.prev == '[' || w.prev == ',' || w.prev == '{'
 		return
 	}
 	w.out = append(w.out, c)
+	if !isMemberSpace(c) {
+		w.prev = c
+	}
 }
 
 func (w *memberMasker) hold(c byte) {
@@ -120,12 +177,22 @@ func (w *memberMasker) key(c byte) {
 	case c == w.quote:
 		w.closeKey(c)
 	case w.heldLen > w.keyLimit():
-		w.abandon(c)
+		w.abandonLong(c)
 	default:
 		w.keyEsc = c == '\\'
 		w.keyEscaped = w.keyEscaped || w.keyEsc
 		w.hold(c)
 	}
+}
+
+// abandonLong gives up a key that outgrew the held bytes. A double quote that
+// opens where a JSON string starts is the start of a string with an end ahead.
+func (w *memberMasker) abandonLong(c byte) {
+	if w.ctxOpen && w.quote == '"' {
+		w.enterOuter(c)
+		return
+	}
+	w.abandon(c)
 }
 
 func (w *memberMasker) keyLimit() int {
@@ -139,6 +206,10 @@ func (w *memberMasker) keyLimit() int {
 // masker gives up on is given up on too, so an escape cannot lengthen a key.
 func (w *memberMasker) closeKey(c byte) {
 	if len(decodeMemberName(string(w.held[1:w.heldLen]))) > maxMemberKey {
+		if !w.ctxOpen {
+			w.abandon(c)
+			return
+		}
 		w.keyEnd = w.heldLen
 		w.hold(c)
 		w.releaseString()
@@ -160,9 +231,11 @@ func (w *memberMasker) afterKey(c byte) {
 		w.hold(c)
 	case isMemberSpace(c):
 		w.commitKey(c)
-	default:
+	case w.ctxOpen:
 		w.releaseString()
 		w.step(c)
+	default:
+		w.abandon(c)
 	}
 }
 
@@ -205,7 +278,7 @@ func (w *memberMasker) release() {
 	w.out = append(w.out, w.held[0])
 	w.heldLen, w.state = 0, memberText
 	for _, b := range rest[:n] {
-		w.step(b)
+		w.dispatch(b)
 	}
 }
 
@@ -220,10 +293,11 @@ func (w *memberMasker) releaseString() {
 	w.heldLen, w.state = 0, memberText
 	w.out = append(w.out, held[0])
 	for _, b := range held[1:keyEnd] {
-		w.step(b)
+		w.dispatch(b)
 	}
 	w.drain()
 	w.out = append(w.out, held[keyEnd:n]...)
+	w.prev = afterValue
 }
 
 func (w *memberMasker) beforeValue(c byte) {
@@ -256,7 +330,7 @@ func (w *memberMasker) publicString(c byte) {
 		w.esc = c == '\\'
 		w.out = append(w.out, c)
 		if c == w.quote {
-			w.state = memberText
+			w.state, w.prev = memberText, afterValue
 		}
 	}
 }
@@ -316,7 +390,7 @@ func (w *memberMasker) nest(c byte) {
 		w.depth++
 	case '}', ']':
 		if w.depth--; w.depth <= 0 {
-			w.state = memberText
+			w.state, w.prev = memberText, afterValue
 		}
 	}
 }
@@ -329,7 +403,7 @@ func (w *memberMasker) inString(c byte) {
 	case w.quote:
 		w.quote = 0
 		if w.depth == 0 {
-			w.state = memberText
+			w.state, w.prev = memberText, afterValue
 		}
 	}
 }

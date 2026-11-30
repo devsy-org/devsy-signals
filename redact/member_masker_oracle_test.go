@@ -295,3 +295,26 @@ func TestMemberMaskerStillMasksAMemberInsideAQuotedString(t *testing.T) {
 		t.Errorf("%q gave %q", input, got)
 	}
 }
+
+func TestMemberMaskerReadsAQuoteAfterProseAsTextAndAnArrayStringAsAString(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 64)
+	for _, input := range []string{
+		`it's {'password':'` + oracleCanary + `'}`,
+		`it's a dog's {"password":"` + oracleCanary + `"}`,
+		`screen 27" ` + long + ` {"password":"` + oracleCanary + `"}`,
+		`it's ` + long + ` {'password':'` + oracleCanary + `'}`,
+		`["` + long + `'':'",{"auth":"` + oracleCanary + `"}]`,
+		`["` + long + `\\\"'':'",{"auth":"` + oracleCanary + `"}]`,
+		`{"a":["` + long + `'"],"auth":"':` + oracleCanary + `"}`,
+	} {
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); strings.Contains(got, oracleCanary) {
+				t.Fatalf("cut %d of %q leaked: %q", cut, input, got)
+			}
+		}
+		if got := maskMembers(input, ""); !strings.Contains(got, "***") {
+			t.Errorf("%q kept no mask: %q", input, got)
+		}
+	}
+}
