@@ -341,3 +341,22 @@ func TestMemberMaskerEndsAnOverCapStringAtItsRealClosingQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberMaskerTreatsAClosedOverLongKeyAsAPublicKey(t *testing.T) {
+	t.Parallel()
+	k := `"'':'\u0061` + strings.Repeat("a", 60) + `"`
+	object := `{"auth":"` + oracleCanary + `"}`
+	for _, input := range []string{
+		`{` + k + `:0,"auth":"` + oracleCanary + `"}`,
+		`[` + k + strings.Repeat(" ", 699) + `,` + object + `]`,
+		`[` + k + strings.Repeat(" ", 800) + `,` + object + `]`,
+		`{` + k + strings.Repeat(" ", 800) + `:"x",` + `"auth":"` + oracleCanary + `"}`,
+	} {
+		want := strings.Replace(input, `"`+oracleCanary+`"`, `"***"`, 1)
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); got != want {
+				t.Fatalf("cut %d of %q: %q, want %q", cut, input, got, want)
+			}
+		}
+	}
+}

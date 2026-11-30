@@ -29,6 +29,12 @@ const (
 // only a key candidate, never a line. It runs on the output of a Stream, so
 // the line state of the stream (wide lines, folded headers) is never changed
 // by a shorter value. mask is the JSON-encoded mask, quotes included.
+//
+// Known limits: a quote is read by where it sits, so a single-quoted string
+// longer than the held bytes loses its end and a prose apostrophe cannot be
+// told from a quote with certainty; members inside backslash-escaped JSON
+// that is not a key's own value are not masked; and a mask put inside a
+// string value is not escaped for that string.
 type memberMasker struct {
 	mask    string
 	out     []byte
@@ -49,7 +55,8 @@ type memberMasker struct {
 	// starts: after '[', ',' or '{', or at the start of the input.
 	prev    byte
 	ctxOpen bool
-	// longKey marks a closed run whose decoded name is too long to be a key.
+	// longKey marks a closed run whose decoded name is too long to be a key
+	// name; it is kept as a key with a public value.
 	longKey bool
 	// outer is the quote of a JSON string too long to hold. It is scanned for
 	// members as text but ends at its own closing quote, whatever started inside.
@@ -222,18 +229,23 @@ func (w *memberMasker) closeKey(c byte) {
 
 func (w *memberMasker) afterKey(c byte) {
 	switch {
-	case c == ':' && !w.longKey:
-		name := decodeMemberName(string(w.held[1:w.keyEnd]))
-		w.sensitive = memberCredentialName(name)
+	case c == ':':
+		w.sensitive = w.keyIsSensitive()
 		w.out = append(append(w.out, w.held[:w.heldLen]...), c)
 		w.heldLen, w.state = 0, memberBeforeValue
 	case isMemberSpace(c) && w.heldLen < memberHeldCap:
 		w.hold(c)
-	case isMemberSpace(c) && !w.longKey:
+	case isMemberSpace(c):
 		w.commitKey(c)
 	default:
 		w.endRun(c)
 	}
+}
+
+// keyIsSensitive reports a held key whose name holds a credential word. A key
+// too long to be one is a public key, as the masker gives up on such keys.
+func (w *memberMasker) keyIsSensitive() bool {
+	return !w.longKey && memberCredentialName(decodeMemberName(string(w.held[1:w.keyEnd])))
 }
 
 // endRun reads c after a closed run that is not a key. Where a JSON string
@@ -253,8 +265,7 @@ func (w *memberMasker) endRun(c byte) {
 // the colon, however long the run is, and a public one still has its string
 // value copied whole.
 func (w *memberMasker) commitKey(c byte) {
-	name := decodeMemberName(string(w.held[1:w.keyEnd]))
-	w.sensitive = memberCredentialName(name)
+	w.sensitive = w.keyIsSensitive()
 	w.out = append(w.out, w.held[:w.heldLen]...)
 	w.heldLen, w.state = 0, memberLongSeparator
 	w.dispatch(c)
