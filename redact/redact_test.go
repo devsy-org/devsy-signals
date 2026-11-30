@@ -134,7 +134,7 @@ func TestMatcherLongSharedPrefixAndNoMatchAllocations(t *testing.T) {
 	}); allocs != 0 {
 		t.Fatalf("no-match matcher allocations = %v, want zero", allocs)
 	}
-	stream := NewStream(r)
+	stream := openStream(r)
 	split := len(input) - len(secret) + 1024
 	got := stream.RedactChunk(input[:split]) + stream.RedactChunk(input[split:]) + stream.Flush()
 	if got != prefix+"*** end" {

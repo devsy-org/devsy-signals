@@ -6,7 +6,7 @@ import (
 )
 
 func streamCutOutput(redactor *Redactor, input string, cut int) string {
-	stream := NewStream(redactor)
+	stream := openStream(redactor)
 	return stream.RedactChunk(input[:cut]) + stream.RedactChunk(input[cut:]) + stream.Flush()
 }
 
@@ -21,7 +21,7 @@ func requireStreamHidesCanary(t *testing.T, label, input string) {
 			t.Fatalf("%s: cut %d leaked: %q", label, cut, got)
 		}
 	}
-	stream := NewStream(redactor)
+	stream := openStream(redactor)
 	var bytewise strings.Builder
 	for i := range len(input) {
 		bytewise.WriteString(stream.RedactChunk(input[i : i+1]))

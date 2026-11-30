@@ -43,7 +43,7 @@ func TestTokenShapesAreMaskedInTextAndRecords(t *testing.T) {
 					strings.Contains(got, token[len(token)/2:]) {
 					t.Fatalf("%s: token survived Redact: %q", label, got)
 				}
-				got := streamRuns(t, func() *Stream { return NewStream(r) }, input)
+				got := streamRuns(t, func() *Stream { return openStream(r) }, input)
 				if strings.Contains(got, token[:len(token)-3]) {
 					t.Fatalf("%s: token survived the stream: %q", label, got)
 				}

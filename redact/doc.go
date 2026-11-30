@@ -125,6 +125,13 @@
 // around it (the mask "pass" turns zzzword into password, which it then reads
 // as a key). A custom mask for a Stream is left for a later change.
 //
+// NewStream returns ErrStreamValues for a Redactor that holds registered
+// values or environment values, and applies only the built-in rules. A
+// registered value that equals a credential name, such as the word password,
+// replaces the key before the member masker reads it, and the value under the
+// key then passes. Registered values return with the rules that read across
+// records.
+//
 // A record can leave a Stream longer than the 64 KiB it was read at, because the
 // mask replaces shorter text. Feeding such output into another Stream masks that
 // record whole. That loses public text and never keeps a credential.

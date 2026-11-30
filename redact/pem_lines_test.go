@@ -15,7 +15,7 @@ const (
 func TestPEMBlockPastTheCapHoldsNothingPerLine(t *testing.T) {
 	t.Parallel()
 	r := New(Options{})
-	stream := NewStream(r)
+	stream := openStream(r)
 	_ = stream.RedactChunk(pemBeginLine + "\n")
 	chunk := strings.Repeat("x\n", 32768)
 	var lines int

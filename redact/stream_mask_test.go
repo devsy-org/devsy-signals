@@ -13,7 +13,7 @@ const (
 func streamAtEverySplit(r *Redactor, input string) []string {
 	outputs := make([]string, 0, len(input)+1)
 	for cut := range len(input) + 1 {
-		stream := NewStream(r)
+		stream := openStream(r)
 		outputs = append(
 			outputs,
 			stream.RedactChunk(input[:cut])+stream.RedactChunk(input[cut:])+stream.Flush(),
@@ -23,7 +23,7 @@ func streamAtEverySplit(r *Redactor, input string) []string {
 }
 
 func streamBytewise(r *Redactor, input string) string {
-	stream := NewStream(r)
+	stream := openStream(r)
 	var out strings.Builder
 	for i := range len(input) {
 		out.WriteString(stream.RedactChunk(input[i : i+1]))

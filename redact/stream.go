@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"errors"
 	"strings"
 	"sync"
 )
@@ -38,7 +39,26 @@ type byteSpan struct {
 	width      int64
 }
 
-func NewStream(redactor *Redactor) *Stream {
+// ErrStreamValues is returned by NewStream for a Redactor that holds
+// registered values or environment values. A Stream applies built-in rules
+// only until the cross-record rules for registered values arrive: a registered
+// value that equals a credential name replaces the key before the member stage
+// reads it, and the value under it then passes.
+var ErrStreamValues = errors.New("redact: a Stream does not take registered values yet")
+
+// NewStream returns a Stream that applies the built-in rules of the Redactor.
+// It fails closed with ErrStreamValues when the Redactor holds registered
+// values. A nil Redactor stands for the defaults.
+func NewStream(redactor *Redactor) (*Stream, error) {
+	if redactor != nil && len(redactor.values) > 0 {
+		return nil, ErrStreamValues
+	}
+	return openStream(redactor), nil
+}
+
+// openStream builds a Stream without the restriction on registered values, for
+// the tests of the cross-record rules that a later change exposes.
+func openStream(redactor *Redactor) *Stream {
 	if redactor == nil {
 		redactor = &Redactor{}
 	}

@@ -42,7 +42,7 @@ func TestPEMHostileInputIsLinear(t *testing.T) {
 		inputs := map[int]string{small: smallInputs[name], big: bigInputs[name]}
 		requireLinearWork(t, scalingCheck{name: name, small: small, big: big}, func(size int) {
 			r.Redact(inputs[size])
-			stream := NewStream(r)
+			stream := openStream(r)
 			for _, chunk := range chunksOf(inputs[size], 1<<16) {
 				stream.RedactChunk(chunk)
 			}

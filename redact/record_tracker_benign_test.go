@@ -16,7 +16,7 @@ func TestTruncatedStructuredRecordsStillMask(t *testing.T) {
 		"deep":     "{\"a\": {\"b\": [1, {\"api_key\": \"" + canary + "\"}]}}\n",
 	} {
 		for cut := 1; cut <= len(record); cut++ {
-			stream := NewStream(New(Options{}))
+			stream := openStream(New(Options{}))
 			got := stream.RedactChunk(record[:cut]) + stream.Flush()
 			if strings.Contains(got, canary[:12]) {
 				t.Fatalf("%s cut at %d leaked: %q", name, cut, got)

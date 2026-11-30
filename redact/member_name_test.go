@@ -29,7 +29,7 @@ func TestMemberNameDecoder(t *testing.T) {
 func TestOverlongEscapedMemberNameDoesNotStall(t *testing.T) {
 	t.Parallel()
 	input := strings.Repeat(`"\u0061`+strings.Repeat("b", 380), 100) + "\n"
-	stream := NewStream(New(Options{}))
+	stream := openStream(New(Options{}))
 	got := stream.RedactChunk(input) + stream.Flush()
 	if len(got) < len(input)/2 {
 		t.Fatalf("output shrank from %d to %d", len(input), len(got))

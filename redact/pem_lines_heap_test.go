@@ -13,7 +13,7 @@ import (
 //nolint:paralleltest // heap counters are per process
 func TestPEMBlockPastTheCapRetainsNothingPerLine(t *testing.T) {
 	const lineCount, growthLimit = 2 << 20, 4 << 20
-	stream := NewStream(New(Options{}))
+	stream := openStream(New(Options{}))
 	_ = stream.RedactChunk(pemBeginLine + "\n")
 	chunk := strings.Repeat("x\n", 32768)
 	feed := func(lines int) {

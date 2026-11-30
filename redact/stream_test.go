@@ -37,7 +37,7 @@ func TestNilStreamAndBase(t *testing.T) {
 	if got := stream.RedactChunk("unchanged"); got != "" || stream.Flush() != "" {
 		t.Fatal("nil stream wrote data")
 	}
-	stream = NewStream(nil)
+	stream = openStream(nil)
 	got := stream.RedactChunk(testCredentialURL()) + stream.Flush()
 	if got == testCredentialURL() {
 		t.Fatal("nil base passed a credential URL through")
@@ -46,7 +46,7 @@ func TestNilStreamAndBase(t *testing.T) {
 
 func TestStreamCompletedRecordsAndPartialTail(t *testing.T) {
 	t.Parallel()
-	stream := NewStream(New(Options{Values: []string{testLiteralSecret}}))
+	stream := openStream(New(Options{Values: []string{testLiteralSecret}}))
 	for _, check := range []struct{ input, output string }{
 		{`{"msg":"safe"}` + "\n", `{"msg":"safe"}` + "\n"},
 		{"progress 31%", ""},
@@ -71,7 +71,7 @@ func TestStreamKnownValueAcrossRecords(t *testing.T) {
 	input := "first\ntop\nsecret tail\ntrailing\rlast\n"
 	want := "first\n\"***\"\n\"***\"\n\"***\"\rlast\n"
 	assertAllStreamCuts(t, redactor, input, want)
-	stream := NewStream(redactor)
+	stream := openStream(redactor)
 	if got := stream.RedactChunk("top\n"); got != "" {
 		t.Fatalf("unresolved multiline prefix was emitted: %q", got)
 	}
@@ -110,7 +110,7 @@ func TestStreamOversizedRecordsRecoverAtDelimiter(t *testing.T) {
 		strings.Repeat("s", streamLineLimit) + `://\u0026user:fixture@example.test`,
 		"Authorization:" + strings.Repeat(" ", streamLineLimit) + "fixture",
 	} {
-		stream := NewStream(r)
+		stream := openStream(r)
 		var output strings.Builder
 		for start := 0; start < len(input); start += 73 {
 			output.WriteString(stream.RedactChunk(input[start:min(start+73, len(input))]))
@@ -144,7 +144,7 @@ func TestStreamCRLFDoesNotCreatePhantomJSONRecord(t *testing.T) {
 func TestStreamLongSecretCarryBound(t *testing.T) {
 	t.Parallel()
 	secret := strings.Repeat("part\n", 2000) + "final"
-	stream := NewStream(New(Options{Values: []string{secret}}))
+	stream := openStream(New(Options{Values: []string{secret}}))
 	for i := range len(secret) {
 		if got := stream.RedactChunk(secret[i : i+1]); strings.Contains(got, "part") {
 			t.Fatal("cross-record secret leaked")
@@ -160,7 +160,7 @@ func TestStreamLongSecretCarryBound(t *testing.T) {
 
 func TestStreamOffsetsPass32BitBoundary(t *testing.T) {
 	t.Parallel()
-	stream := NewStream(New(Options{Values: []string{"top\nsecret"}}))
+	stream := openStream(New(Options{Values: []string{"top\nsecret"}}))
 	stream.offset = math.MaxInt32 - 3
 	stream.lineStart = stream.offset
 	if got := stream.RedactChunk("top\n"); got != "" {
@@ -174,7 +174,7 @@ func TestStreamOffsetsPass32BitBoundary(t *testing.T) {
 func assertAllStreamCuts(t *testing.T, redactor *Redactor, input, want string) {
 	t.Helper()
 	for cut := 0; cut <= len(input); cut++ {
-		stream := NewStream(redactor)
+		stream := openStream(redactor)
 		got := stream.RedactChunk(input[:cut]) + stream.RedactChunk(input[cut:]) + stream.Flush()
 		if got != want {
 			t.Fatalf("split %d: got %q, want %q", cut, got, want)

@@ -12,7 +12,7 @@ func TestStreamQueueKeepsFewSpentRecords(t *testing.T) {
 	t.Parallel()
 	const n = 300
 	r := New(Options{Values: []string{strings.Repeat("x\n", n) + "q"}})
-	stream := NewStream(r)
+	stream := openStream(r)
 	for i := range 6 * n {
 		_ = stream.RedactChunk("x\n")
 		if stream.head*2 > len(stream.records) {
@@ -35,7 +35,7 @@ func TestStreamQueueMovesFewRecords(t *testing.T) {
 	t.Parallel()
 	const n, writes = 300, 6 * 300
 	r := New(Options{Values: []string{strings.Repeat("x\n", n) + "q"}})
-	stream := NewStream(r)
+	stream := openStream(r)
 	for range writes {
 		_ = stream.RedactChunk("x\n")
 	}

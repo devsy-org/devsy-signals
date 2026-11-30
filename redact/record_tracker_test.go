@@ -10,7 +10,7 @@ const prefixedRecordInput = "INFO [worker] start {\n  \"Cookie\":\"{{canary:pref
 
 func TestStreamRecognizesPrefixedRecord(t *testing.T) {
 	t.Parallel()
-	got := streamOutput(NewStream(New(Options{})), []string{prefixedRecordInput})
+	got := streamOutput(openStream(New(Options{})), []string{prefixedRecordInput})
 	if strings.Contains(got, "{{canary:prefix}}") ||
 		!strings.Contains(got, "INFO [worker] start") || !strings.Contains(got, "public context") {
 		t.Errorf("prefixed record leaked or lost context: %s", clip(got))
