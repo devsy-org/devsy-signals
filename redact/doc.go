@@ -129,8 +129,8 @@
 // comes back as the mask. Core calls
 // SanitizeJSON once, on the JSON of one logged value; the slog handler does not
 // call it. Allocation of the largest input each limit allows, in MiB, with no
-// registered values and with 20,000, measured again at the head that carries
-// this text:
+// registered values and with 20,000, measured at the commit that added the
+// long-mask size check. Later changes only remove work on the short-mask path:
 //
 //	shape (input bytes)                    Go 1.27.4      Go 1.23.12
 //	object, 5-byte keys (163,841)          17.0 / 17.0    24.8 / 24.7
@@ -148,7 +148,7 @@
 // 22.1 and 29.0 MiB in three runs, at a load average of 3 on 12 CPUs. The table
 // was measured at a load average of about 4 on 12 CPUs, and its worst figure is
 // 29.0 MiB, a string of &<> with 20,000 registered values on Go 1.27.4. A
-// sweep over masks of 1 byte to 12 MiB at the head that carries this text
+// sweep over masks of 1 byte to 12 MiB at that commit
 // measured larger figures for the two strings with 20,000 registered values:
 // 32.9 MiB on Go 1.27.4 (masks of 8 KiB, 65,536 bytes and 12 MiB) and 37.9 MiB
 // on Go 1.23.12 (masks of 9, 65,536 and 65,537 bytes), each the largest of five
@@ -161,12 +161,12 @@
 // Go 1.27.4 (148 on Go 1.23.12), and fall to 46 once the mask is 8 KiB or more,
 // because the output is then withheld. The most measured on the other shapes is
 // 164 (Go 1.27.4, an array after a BEGIN string, 1000-byte mask). These byte
-// figures were measured again at the head that carries this text. The next two
+// figures were measured at that commit. The next two
 // figures were measured at an earlier head and not again. With a 1 MiB cap and
 // 32,768 members the same shapes took 73 MiB (object) and 136.5 MiB (string of
 // < with 20,000 values) on Go 1.23.12. CPU for 256 KiB of < or &<> with 20,000
 // registered values is 56 to 86 ms per call (worst of five, load average 20,
-// both toolchains) at that earlier head; at the current head it was 48 to 53 ms
+// both toolchains) at that earlier head; at that commit it was 48 to 53 ms
 // (load about 4), and a slower figure seen on a loaded machine did not repeat.
 //
 // The rendered output of one call is capped at 4 MiB, counted as json.Marshal
@@ -274,9 +274,9 @@
 // redacted string was built in one allocation.
 //
 // Allocation at long masks, largest of five runs on Go 1.27.4 / Go 1.23.12, in
-// MiB. The first, second and sixth figures were measured again at the current
-// head; the others are from an earlier head: an array of 65,001 values after a
-// BEGIN string, 1000-byte mask, 20.4 / 20.3 (withheld); 16,000 members after a
+// MiB. The first, second and sixth figures were measured at the commit that
+// added the long-mask size check; the others are from an earlier head: an array
+// of 65,001 values after a BEGIN string, 1000-byte mask, 20.4 / 20.3 (withheld); 16,000 members after a
 // BEGIN string, 1000-byte mask, 20.5 / 20.3 (withheld); 9,000 registered
 // strings, 8 KiB mask, 2.1 / 1.9 (withheld); one string of 25,000 key=value
 // pairs, 8 KiB mask, 5.9 / 5.5 (withheld); fifty strings of 300 pairs each, 8
@@ -287,8 +287,9 @@
 // 1 MiB and 12 MiB, with and without 20,000 registered values, on both
 // toolchains. Building a registry of 2,000 values of 200 random bytes each,
 // once in New, allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s
-// on Go 1.23.12 (largest of five runs, measured again at the current head, load
-// about 4); the memory the registry keeps was not measured.
+// on Go 1.23.12 (largest of five runs, measured at the commit that added the
+// long-mask size check, load about 4); the memory the registry keeps was not
+// measured.
 //
 // # Known limits
 //
@@ -305,7 +306,7 @@
 //     not masked in any entry point; only BEGIN ... PRIVATE KEY blocks are.
 //   - Registered value build cost. Building a Redactor from 2,000 values of 200 random
 //     bytes allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s on Go
-//     1.23.12 (largest of five runs, measured again at the head of this text,
+//     1.23.12 (largest of five runs, measured when this entry was written,
 //     load about 4); the memory it keeps was not measured. New does not refuse a
 //     large registry, so the caller must bound it. A cap on total registered bytes
 //     needs a choice between failing New and dropping values, so it is not built.
