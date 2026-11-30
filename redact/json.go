@@ -79,8 +79,9 @@ func closeJSONValue(decoder *json.Decoder, end json.Delim) bool {
 //
 // Measured allocations of the largest input each limit allows, in MiB, with no
 // registered values and with 20,000, on Go 1.27.4 and Go 1.23.12 (the table is
-// in doc.go): the worst is 35.3 MiB, a string of < with 20,000 values on Go
-// 1.23.12. sanitizeJSONBytes bounds the shapes of the table at 64 MiB, and
+// in doc.go): the worst in the table is 29.0 MiB (Go 1.27.4), and a sweep over
+// masks found 37.9 MiB for a string with 20,000 values on Go 1.23.12.
+// sanitizeJSONBytes bounds the shapes of the table at 64 MiB, and
 // sanitizeJSONWorstBytes is the 145 MiB limit that a test of worst shapes
 // checks; it is not a guarantee (see doc.go). sanitizeJSONFactor bounds the
 // shapes of the test at the default mask only. sanitizeJSONRendered

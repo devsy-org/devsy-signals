@@ -128,7 +128,47 @@
 // to right, with depth before values when one byte crosses both. Invalid JSON
 // comes back as the mask. Core calls
 // SanitizeJSON once, on the JSON of one logged value; the slog handler does not
-// call it.
+// call it. Allocation of the largest input each limit allows, in MiB, with no
+// registered values and with 20,000, measured with the
+// long-mask size check that PR 31 added. Later changes only remove work on the
+// short-mask path:
+//
+//	shape (input bytes)                    Go 1.27.4      Go 1.23.12
+//	object, 5-byte keys (163,841)          17.0 / 17.0    24.8 / 24.7
+//	object, string values (196,609)        17.5 / 17.5    25.2 / 25.2
+//	object, 10-byte keys (245,761)         16.2 / 16.2    11.0 / 11.0
+//	nested objects (131,073)               14.1 / 14.0    12.0 / 12.0
+//	array of small objects (131,067)       15.4 / 15.4    15.1 / 15.1
+//	array of strings (262,141)             13.9 / 13.9    11.0 / 11.0
+//	dense array (131,073)                  12.2 / 12.2     8.9 /  8.9
+//	{"token":0} members (196,599)          23.2 / 23.2    18.2 / 18.2
+//	string of < (262,144)                  14.4 / 22.1    17.0 / 24.8
+//	string of &<> (262,142)                14.4 / 29.0    17.0 / 24.8
+//
+// Each figure is the largest of five runs, because one input allocated 15.3,
+// 22.1 and 29.0 MiB in three runs, at a load average of 3 on 12 CPUs. The table
+// was measured at a load average of about 4 on 12 CPUs, and its worst figure is
+// 29.0 MiB, a string of &<> with 20,000 registered values on Go 1.27.4. A
+// sweep over masks of 1 byte to 12 MiB with PR 31
+// measured larger figures for the two strings with 20,000 registered values:
+// 32.9 MiB on Go 1.27.4 (masks of 8 KiB, 65,536 bytes and 12 MiB) and 37.9 MiB
+// on Go 1.23.12 (masks of 9, 65,536 and 65,537 bytes), each the largest of five
+// runs. An earlier measurement found 35.3 MiB on Go 1.23.12. No figure here is
+// a bound: the same input allocates between 22 and 38 MiB from run to run. The
+// shapes of the table stay under 64 MiB, but a call may allocate more: see the
+// bound below. Bytes for each input byte depend on the mask and
+// the shape, and no fixed factor holds for every mask: the {"token":0} members
+// cost 122 bytes per input byte at a 1-byte mask and 202 at a 100-byte mask on
+// Go 1.27.4 (148 on Go 1.23.12), and fall to 46 once the mask is 8 KiB or more,
+// because the output is then withheld. The most measured on the other shapes is
+// 164 (Go 1.27.4, an array after a BEGIN string, 1000-byte mask). These byte
+// figures were measured with PR 31. The next two
+// figures were measured before it and not again. With a 1 MiB cap and
+// 32,768 members the same shapes took 73 MiB (object) and 136.5 MiB (string of
+// < with 20,000 values) on Go 1.23.12. CPU for 256 KiB of < or &<> with 20,000
+// registered values is 56 to 86 ms per call (worst of five, load average 20,
+// both toolchains) before PR 31; with PR 31 it was 48 to 53 ms
+// (load about 4), and a slower figure seen on a loaded machine did not repeat.
 //
 // The rendered output of one call is capped at 4 MiB, counted as json.Marshal
 // writes it: a mask of < takes six bytes per character, and brackets, commas,
@@ -149,11 +189,110 @@
 // allocates 29.7 MiB on Go 1.27.4 and 46.1 MiB on Go 1.23.12. The mask is
 // operator configuration, not input from a log.
 //
+// No call allocation figure is guaranteed. A search over shapes (strings and
+// objects of masked words, escaped and plain, with and without a second string
+// of escapes), masks of 1 to 65,537 bytes and 0 or 20,000 registered values
+// found the most at one shape: a string of 262,142 bytes of \u0001password=x
+// with a mask of 250 bytes and 20,000 values. It allocated 131 MiB on Go
+// 1.23.12 and 79.1 MiB on Go 1.27.4 (largest of 12 runs). The same input
+// allocated 56 to 131 MiB in different runs on Go 1.23.12; a collection that
+// empties the encoder's buffer pool is a likely cause, and it was not
+// confirmed. A heap profile of one cold call of that shape gave 76 MiB on Go
+// 1.27.4 and 85 MiB on Go 1.23.12, so the profile did not reproduce the 131 MiB
+// figure. The 145 MiB figure in the code is the 131 MiB maximum plus 10%. It is
+// a limit that a test of four shapes checks, not a guarantee, and the search is
+// not exhaustive.
+//
+// A string that holds a JSON document is redacted as that document, and a
+// string in it may hold another, so one input can nest 4 or more levels of
+// string encoding inside 256 KiB. The check of a string used to redact it
+// three more times, and each redaction redacted the documents nested in it by
+// the same rule, so the work multiplied with every level. A string of 20,000
+// words of password=x in {"k":...}, wrapped in 4 levels of string encoding
+// (220,098 bytes), with a mask of 9 bytes of < and one registered value,
+// allocated 702.7 MiB in 1.6 s on Go 1.27.4 and 753.7 MiB in 2.4 s on Go
+// 1.23.12, largest of five runs, and 3 levels allocated 339.3 and 393.5 MiB.
+// Now the redactions that only measure, and the string a check has bounded,
+// redact the documents nested in them as they come, and a mask of 64 bytes or
+// less is not checked first. The same input allocates 117.5 MiB in 0.25 s on
+// Go 1.27.4 and 176.2 MiB in 0.24 s on Go 1.23.12, 3 levels 82.5 and 115.1
+// MiB. A mask of one quote or one backslash, 4 levels, went from 520.1 and
+// 516.5 MiB to 26.4 and 32.2 MiB, and a mask of <>& with a registry of a
+// quote, U+2028 and an invalid byte from 629.0 and 664.5 MiB to 58.9 and 83.0
+// MiB. A search over levels 1 to 4, three shapes of document (a string of
+// masked words, eight members, a string sized to about 3 MB of masks), masks
+// of 1 to 65,536 bytes of <, a quote, a backslash, M, U+2028 and & and of <>&,
+// and 0, 1, 3 or 20,000 registered values found at most 128.7 MiB on Go 1.27.4
+// and 167.6 MiB on Go 1.23.12 (one run per shape). Two runs of five of the
+// shape above on Go 1.23.12 gave a largest of 176.2 and 198.2 MiB for 4
+// levels, so the figure varies by 15% with the collector. The cost still grows
+// with the levels, because the output grows as each level escapes the masks
+// again.
+//
+// A second search used the largest input SanitizeJSON takes, exactly 262,144
+// bytes: {"k":"<2,754 x password=x ><z padding>","note":"pad \u0021 tail"}
+// wrapped in 1 to 4 rounds of string encoding, with masks of 63, 64 and 65
+// bytes of < and of a quote, and a registry of "!" (a probe byte) or of
+// SECRETVAL1 (not one). The largest of 25 passes (5 runs of 5) at 4 levels was
+// 292.7 MiB on Go 1.23.12 and 201.3 MiB on Go 1.27.4, both for 65 bytes of <
+// and the registry "!"; 63 and 64 bytes of < gave 204.5 to 213.9 MiB on Go
+// 1.23.12 and 129.3 to 131.7 MiB on Go 1.27.4, and the masks of a quote gave
+// 65.4 to 91.8 MiB at 4 levels on both. The 322 MiB figure in the code is the
+// 292.7 MiB maximum plus 10%, rounded up. No figure in this paragraph is a
+// bound: the figure is what two searches found, a test checks it, and neither
+// search is exhaustive.
+//
+// The two searches above call SanitizeJSON, whose input limit is 256 KiB.
+// One-shot Redact has no input limit: text that is not JSON takes the plain
+// text path with no size check. The input for this figure is about 1 MiB, the
+// JSON string of 43,690 words of "lorem ipsum " (the most that fits), with one
+// registered value, wrapped in 17 rounds of json.Marshal: 1,048,566 bytes,
+// which Redact returns unchanged. With masks of 63, 64 and 65 bytes of <,
+// one-shot Redact allocated 164.6, 164.7 and 166.1 MiB on Go 1.27.4 and 169.8,
+// 167.0 and 172.5 MiB on Go 1.23.12 (largest of five runs), about 160 times
+// the input, in 0.4 to 1 s. Before a checked string reused its probe output,
+// the 65-byte mask allocated 308.7 MiB on Go 1.27.4 and 318.0 MiB on Go
+// 1.23.12, about 300 times the input, in 0.8 to 0.9 s. These figures belong to
+// Redact on an input of about 1 MiB, and not to SanitizeJSON, whose input limit
+// is 256 KiB; they are measurements of one shape, not bounds. The figure for
+// SanitizeJSON stays the 322 MiB one above.
+//
 // The charge for the output budget counts 6 bytes for each invalid UTF-8
 // byte, the length of the \ufffd escape. Go 1.23.12 writes that escape from
 // json.Marshal, but Go 1.27.4 writes the raw U+FFFD, 3 bytes, so on Go 1.27.4
 // the budget can withhold a document that would fit under the 4 MiB cap. That
 // happens only near the cap, and the charge is the conservative one.
+//
+// The cost follows the rendered output, which is capped at 4 MiB (here a mask
+// every 17 bytes), not the input. The profile counts these passes over the
+// redacted string for that shape: the probe redaction that fits makes with a
+// short mask, the redaction with the real mask (one allocation for the result),
+// the quoted and the JSON forms that the check for registered values builds of
+// that result, the encoding of the whole document, three string copies of that
+// encoding, and the second encoding that checks the unescaped form. That is
+// seven passes, and the encoders grow their buffers by doubling, so one cold
+// call allocated about 18 to 20 times the 4.2 MiB result string. The same shape
+// allocated 147.5 MiB on Go 1.23.12 and 93.8 MiB on Go 1.27.4 before the
+// redacted string was built in one allocation.
+//
+// Allocation at long masks, largest of five runs on Go 1.27.4 / Go 1.23.12, in
+// MiB. The first, second and sixth figures were measured with the
+// long-mask size check that PR 31 added; the others were measured before it:
+// an array of 65,001 values after a BEGIN string, 1000-byte mask, 20.4 / 20.3
+// (withheld); 16,000 members after a
+// BEGIN string, 1000-byte mask, 20.5 / 20.3 (withheld); 9,000 registered
+// strings, 8 KiB mask, 2.1 / 1.9 (withheld); one string of 25,000 key=value
+// pairs, 8 KiB mask, 5.9 / 5.5 (withheld); fifty strings of 300 pairs each, 8
+// KiB mask, 13.4 / 13.3 (withheld); the same array after a BEGIN string with
+// the default mask, 17.3 / 14.0; a late registered hit after a dash word,
+// default mask, 13.3 / 10.0. A short document with a credential member or a
+// BEGIN string allocates 0.2 MiB or less at masks of 1 byte, 1000 bytes, 8 KiB,
+// 1 MiB and 12 MiB, with and without 20,000 registered values, on both
+// toolchains. Building a registry of 2,000 values of 200 random bytes each,
+// once in New, allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s
+// on Go 1.23.12 (largest of five runs, measured with the long-mask
+// size check that PR 31 added, load about 4); the memory the registry keeps was not
+// measured.
 //
 // # Known limits
 //
@@ -170,7 +309,7 @@
 //     not masked in any entry point; only BEGIN ... PRIVATE KEY blocks are.
 //   - Registered value build cost. Building a Redactor from 2,000 values of 200 random
 //     bytes allocated 3,279 MiB in 3.2 s on Go 1.27.4 and 3,562 MiB in 3.5 s on Go
-//     1.23.12 (largest of five runs, measured again at the head of this text,
+//     1.23.12 (largest of five runs, measured when this entry was written,
 //     load about 4); the memory it keeps was not measured. New does not refuse a
 //     large registry, so the caller must bound it. A cap on total registered bytes
 //     needs a choice between failing New and dropping values, so it is not built.
