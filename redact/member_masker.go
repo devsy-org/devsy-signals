@@ -160,14 +160,13 @@ func (w *memberMasker) step(c byte) {
 		w.dispatch(c)
 		return
 	}
-	// A line break ended the string. Its pending inner text is read again
-	// first, so the brackets in it are dropped with the rest of the string.
+	// A line break ended the string. Its pending inner text, closed or not,
+	// is read again first, so the brackets in it are dropped with the rest of
+	// the string.
 	saved := w.outerContainers
-	w.dispatch(c)
-	w.outerContainers = saved
-	if w.outer == 0 {
-		w.containers = saved
-	}
+	w.drain()
+	w.outerContainers, w.containers = saved, saved
+	w.step(c)
 }
 
 // endsOuter follows the escapes of an over-long JSON string and ends it at its
