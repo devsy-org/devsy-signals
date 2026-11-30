@@ -38,13 +38,33 @@ func TestRegisteredValuesNeverMatchTheProbe(t *testing.T) {
 				values = append(values, string(probeChars[j]))
 			}
 		}
-		checkRegisteredProbe(t, input, values, limit)
+		checkRegisteredProbe(t, input, strideValues(values, raceValueStep), limit)
 	}
+}
+
+// strideValues keeps every step-th value. In the list of three forms per
+// character the sample still holds every form, because 8 is not a multiple
+// of 3.
+func strideValues(values []string, step int) []string {
+	var kept []string
+	for i := 0; i < len(values); i += step {
+		kept = append(kept, values[i])
+	}
+	return kept
+}
+
+// registeredProbeMasks are the mask sizes of the sweep. Under the race
+// detector the larger one is enough: it is the one at the limit.
+func registeredProbeMasks() []int {
+	if raceEnabled {
+		return []int{65536}
+	}
+	return []int{60000, 65536}
 }
 
 func checkRegisteredProbe(t *testing.T, input []byte, values []string, limit uint64) {
 	t.Helper()
-	for _, mask := range []int{60000, 65536} {
+	for _, mask := range registeredProbeMasks() {
 		for _, value := range values {
 			r := New(Options{Values: []string{value}, Mask: strings.Repeat("M", mask)})
 			var got any

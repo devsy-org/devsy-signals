@@ -8,4 +8,6 @@ const (
 	raceScale    = 1
 	raceLineStep = 1
 	raceCutStep  = 1
+
+	raceValueStep = 1
 )
