@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,11 +203,12 @@ func FuzzMemberMaskerIgnoresChunkEdges(f *testing.F) {
 	} {
 		f.Add(seed, 3)
 	}
+	f.Add("ab", math.MinInt)
 	f.Fuzz(func(t *testing.T, input string, cut int) {
+		cut %= len(input) + 1
 		if cut < 0 {
 			cut = -cut
 		}
-		cut %= len(input) + 1
 		if whole, split := maskMembers(
 			input,
 		), maskMembers(
@@ -216,4 +218,41 @@ func FuzzMemberMaskerIgnoresChunkEdges(f *testing.F) {
 			t.Fatalf("whole %q, split at %d %q", whole, cut, split)
 		}
 	})
+}
+
+func TestMemberMaskerReadsQuotesInPublicStringValuesAsText(t *testing.T) {
+	t.Parallel()
+	for _, gap := range []string{"", strings.Repeat(" ", 770), strings.Repeat(" ", 2000)} {
+		for _, input := range []string{
+			`{"a":"'","password":"'` + gap + oracleCanary + `"}`,
+			`{"a":"'","auth":"':` + oracleCanary + `"}`,
+			`{"a'b":"x'y","token":"` + oracleCanary + `"}`,
+			`{"a"` + gap + `:"'","password":"` + oracleCanary + `"}`,
+		} {
+			for _, cut := range []int{0, len(input) / 2, len(input)} {
+				if got := maskMembers(
+					input[:cut],
+					input[cut:],
+				); strings.Contains(
+					got,
+					oracleCanary,
+				) {
+					t.Errorf("%d byte gap, cut %d: %q leaked: %q", len(gap), cut, input[:40], got)
+				}
+			}
+		}
+	}
+}
+
+func TestMemberMaskerKeepsTheLineBreakAfterABackslashInAnUnterminatedValue(t *testing.T) {
+	t.Parallel()
+	for _, lineBreak := range []string{"\n", "\r\n", "\r"} {
+		input := "\"password\":\"" + oracleCanary + "\\" + lineBreak + "next record" + lineBreak
+		want := "\"password\":\"***\"" + lineBreak + "next record" + lineBreak
+		for cut := range len(input) + 1 {
+			if got := maskMembers(input[:cut], input[cut:]); got != want {
+				t.Fatalf("cut %d of %q: %q, want %q", cut, input, got, want)
+			}
+		}
+	}
 }

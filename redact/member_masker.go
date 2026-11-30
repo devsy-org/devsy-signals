@@ -18,7 +18,8 @@ const (
 	memberAfterKey             // after the closing quote, before ':'
 	memberBeforeValue          // after ':'
 	memberValue                // swallowing a sensitive value
-	memberLongSeparator        // a sensitive key whose blank run before ':' outgrew the held bytes
+	memberLongSeparator        // a key whose blank run before ':' outgrew the held bytes
+	memberPublicString         // copying a string value of a key that is not a credential
 )
 
 // memberMasker replaces the value of every quoted key whose name holds a
@@ -82,6 +83,8 @@ func (w *memberMasker) step(c byte) {
 		w.beforeValue(c)
 	case memberLongSeparator:
 		w.longSeparator(c)
+	case memberPublicString:
+		w.publicString(c)
 	default:
 		w.value(c)
 	}
@@ -156,15 +159,13 @@ func (w *memberMasker) afterKey(c byte) {
 
 // commitKey ends the hold on a key whose blank run before ':' filled the held
 // bytes. The key keeps its class: a sensitive one still masks the value after
-// the colon, however long the run is.
+// the colon, however long the run is, and a public one still has its string
+// value copied whole.
 func (w *memberMasker) commitKey(c byte) {
 	name := decodeMemberName(string(w.held[1:w.keyEnd]))
 	w.sensitive = memberCredentialName(name)
 	w.out = append(w.out, w.held[:w.heldLen]...)
-	w.heldLen, w.state = 0, memberText
-	if w.sensitive {
-		w.state = memberLongSeparator
-	}
+	w.heldLen, w.state = 0, memberLongSeparator
 	w.step(c)
 }
 
@@ -203,11 +204,34 @@ func (w *memberMasker) beforeValue(c byte) {
 	switch {
 	case isMemberSpace(c):
 		w.out = append(w.out, c)
+	case !w.sensitive && (c == '"' || c == '\''):
+		w.out = append(w.out, c)
+		w.quote, w.esc, w.state = c, false, memberPublicString
 	case !w.sensitive || isMemberEnd(c):
 		w.state = memberText
 		w.step(c)
 	default:
 		w.begin(c)
+	}
+}
+
+// publicString copies the string value of a key that is not a credential, so
+// a quote inside it is never read as the start of a key. Like any string value
+// it ends at its closing quote or at the end of the line.
+func (w *memberMasker) publicString(c byte) {
+	switch {
+	case isLineBreakByte(c):
+		w.state = memberText
+		w.step(c)
+	case w.esc:
+		w.esc = false
+		w.out = append(w.out, c)
+	default:
+		w.esc = c == '\\'
+		w.out = append(w.out, c)
+		if c == w.quote {
+			w.state = memberText
+		}
 	}
 }
 
@@ -231,8 +255,8 @@ func (w *memberMasker) begin(c byte) {
 }
 
 func (w *memberMasker) value(c byte) {
-	if w.endsBare(c) {
-		w.state = memberText
+	if w.endsBare(c) || w.endsString(c) {
+		w.esc, w.state = false, memberText
 		w.step(c)
 		return
 	}
@@ -251,6 +275,12 @@ func (w *memberMasker) endsBare(c byte) bool {
 	return w.depth == 0 && w.quote == 0 && (isMemberEnd(c) || c == '\n' || c == '\r')
 }
 
+// endsString reports the end of the line inside a top-level string value, which
+// cannot hold a raw line break, even after a backslash.
+func (w *memberMasker) endsString(c byte) bool {
+	return w.depth == 0 && w.quote != 0 && isLineBreakByte(c)
+}
+
 // nest tracks quotes and brackets of a value outside any string.
 func (w *memberMasker) nest(c byte) {
 	switch c {
@@ -265,20 +295,16 @@ func (w *memberMasker) nest(c byte) {
 	}
 }
 
-// inString ends a string at its closing quote. A string value, which cannot
-// hold a raw line break, also ends at the end of the line.
+// inString ends a string at its closing quote.
 func (w *memberMasker) inString(c byte) {
-	switch {
-	case c == '\\':
+	switch c {
+	case '\\':
 		w.esc = true
-	case c == w.quote:
+	case w.quote:
 		w.quote = 0
 		if w.depth == 0 {
 			w.state = memberText
 		}
-	case w.depth == 0 && isLineBreakByte(c):
-		w.state = memberText
-		w.step(c)
 	}
 }
 
