@@ -12,9 +12,9 @@ func TestNewStreamRefusesRegisteredValues(t *testing.T) {
 		"value":       New(Options{Values: []string{keyPassword}}),
 		"environment": New(Options{Environment: []string{"API_TOKEN=privateCanaryX91"}}),
 	} {
-		stream, err := NewStream(r)
-		if !errors.Is(err, ErrStreamValues) || stream != nil {
-			t.Fatalf("%s: got %v, %v; want ErrStreamValues and no stream", name, stream, err)
+		stream, err := newCheckedStream(r)
+		if !errors.Is(err, errStreamValues) || stream != nil {
+			t.Fatalf("%s: got %v, %v; want errStreamValues and no stream", name, stream, err)
 		}
 	}
 }
@@ -26,7 +26,7 @@ func TestNewStreamTakesTheBuiltInRules(t *testing.T) {
 		"default": New(Options{}),
 		"mask":    New(Options{Mask: "[hidden]"}),
 	} {
-		stream, err := NewStream(r)
+		stream, err := newCheckedStream(r)
 		if err != nil || stream == nil {
 			t.Fatalf("%s: got %v, %v", name, stream, err)
 		}
@@ -69,9 +69,9 @@ func assertNoCanary(t *testing.T, input string, cut int, canary string) {
 	}
 }
 
-func mustStream(t *testing.T) *Stream {
+func mustStream(t *testing.T) *chunkStream {
 	t.Helper()
-	stream, err := NewStream(nil)
+	stream, err := newCheckedStream(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ func expandCanaries(t *testing.T, text string) string {
 
 // streamRuns feeds input whole, byte by byte, at every two-way split and at
 // seeded random splits, and fails unless all runs agree.
-func streamRuns(t *testing.T, newStream func() *Stream, input string) string {
+func streamRuns(t *testing.T, newStream func() *chunkStream, input string) string {
 	t.Helper()
 	run := func(cuts ...int) string {
 		stream := newStream()
@@ -78,7 +78,7 @@ func TestMemberMaskerLeavesOrdinaryTextAlone(t *testing.T) {
 		"plain 'quoted' text with \"quotes\" and a: colon\n",
 		"say \"hi\" and \"bye\"; key \"x\" : value\n",
 	} {
-		got := streamRuns(t, func() *Stream { return openStream(New(Options{})) }, input)
+		got := streamRuns(t, func() *chunkStream { return openStream(New(Options{})) }, input)
 		if got != input {
 			t.Fatalf("ordinary text changed: %q -> %q", input, got)
 		}
@@ -87,7 +87,7 @@ func TestMemberMaskerLeavesOrdinaryTextAlone(t *testing.T) {
 
 func TestMemberMaskerKeepsKeyTextAndMasksValueOnly(t *testing.T) {
 	t.Parallel()
-	got := streamRuns(t, func() *Stream { return openStream(New(Options{})) },
+	got := streamRuns(t, func() *chunkStream { return openStream(New(Options{})) },
 		`app-1  | {"user": "ann", "Api-Token" : "x", "n": 1}`+"\n")
 	if want := `app-1  | {"user": "ann", "Api-Token" : "***", "n": 1}` + "\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -96,7 +96,7 @@ func TestMemberMaskerKeepsKeyTextAndMasksValueOnly(t *testing.T) {
 
 func TestMemberMaskerKeepsAfterPartialCandidate(t *testing.T) {
 	t.Parallel()
-	got := streamRuns(t, func() *Stream { return openStream(New(Options{})) }, "\"password\"")
+	got := streamRuns(t, func() *chunkStream { return openStream(New(Options{})) }, "\"password\"")
 	if got != "\"password\"" {
 		t.Fatalf("pending key candidate changed or lost: %q", got)
 	}
@@ -105,7 +105,7 @@ func TestMemberMaskerKeepsAfterPartialCandidate(t *testing.T) {
 func TestMemberMaskerUsesTheDefaultMaskInAStream(t *testing.T) {
 	t.Parallel()
 	r := New(Options{Mask: "a-b"})
-	got := streamRuns(t, func() *Stream { return openStream(r) },
+	got := streamRuns(t, func() *chunkStream { return openStream(r) },
 		"app | {'token': 'x', \"n\": 1}\n")
 	if want := "app | {'token': ***, \"n\": 1}\n"; got != want {
 		t.Fatalf("the stream did not write the default mask: got %q, want %q", got, want)
@@ -132,7 +132,7 @@ func FuzzMemberMaskerChunking(f *testing.F) {
 		f.Add(seed, uint8(3))
 	}
 	f.Fuzz(func(t *testing.T, input string, step uint8) {
-		newStream := func() *Stream { return openStream(New(Options{Values: []string{"zq9canary"}})) }
+		newStream := func() *chunkStream { return openStream(New(Options{Values: []string{"zq9canary"}})) }
 		whole := newStream()
 		want := whole.RedactChunk(input) + whole.Flush()
 		stream := newStream()
@@ -155,7 +155,7 @@ func TestMemberMaskerSessionAndAuthKeys(t *testing.T) {
 		`{'session_id': 's1', 'author': 'ann'}`,
 	}
 	for _, input := range keep {
-		got := streamRuns(t, func() *Stream { return openStream(New(Options{})) }, input+"\n")
+		got := streamRuns(t, func() *chunkStream { return openStream(New(Options{})) }, input+"\n")
 		if squash(got) != squash(input+"\n") {
 			t.Fatalf("ordinary key lost its value: %q -> %q", input, got)
 		}
@@ -164,7 +164,7 @@ func TestMemberMaskerSessionAndAuthKeys(t *testing.T) {
 		input := `app | {"` + key + `":"{{canary:a}}","n":1}`
 		got := streamRuns(
 			t,
-			func() *Stream { return openStream(New(Options{})) },
+			func() *chunkStream { return openStream(New(Options{})) },
 			expandCanaries(t, input)+"\n",
 		)
 		if strings.Contains(got, "cnry-") || !strings.Contains(squash(got), keepN1) {

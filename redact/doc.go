@@ -114,51 +114,12 @@
 //
 // # Streams
 //
-// Stream takes chunks of any size and gives the same output however the
-// input is split.
-//
-// A record is a line. A record is held up to 64 KiB; a longer one is masked
-// whole.
-//
-// A Stream always writes the default mask. The member masker reads what the
-// record rules wrote, and a configured mask can change how it reads the bytes
-// around it (the mask "pass" turns zzzword into password, which it then reads
-// as a key). A custom mask for a Stream is left for a later change.
-//
-// NewStream returns ErrStreamValues for a Redactor that holds registered
-// values or environment values, and applies only the built-in rules. A
-// registered value that equals a credential name, such as the word password,
-// replaces the key before the member masker reads it, and the value under the
-// key then passes. Registered values return with the rules that read across
-// records.
-//
-// A record can leave a Stream longer than the 64 KiB it was read at, because the
-// mask replaces shorter text. Feeding such output into another Stream masks that
-// record whole. That loses public text and never keeps a credential.
-//
-// A Stream does not follow a private key block across records. A multi-line
-// private key through a Stream has only its BEGIN line masked; the body and END
-// lines pass through. A BEGIN, body and END on one line is masked. One-shot
-// Redact masks the whole block. Do not pass key material through a Stream until
-// block following is added.
-//
-// A Stream also does not join folded headers or give the one-shot output for a
-// plain line over the record limit; those arrive in later changes. Its
-// guarantee is that the output does not depend on how the input is split into
-// chunks.
-//
-// A member masker runs first, on the input bytes, and the record rules read
-// what it wrote. A record rule that replaced a key or the opening bracket of a
-// value would otherwise hide the member from it, and the lines under it would
-// pass. It masks
-// the value under any credential-word key in JSON-looking text, byte by byte:
-// strings, escapes, nested arrays and objects, and bare values. A key is read
-// with its JSON escapes decoded (\u0070assword is password), by the same
-// decoder that the scan of fragments uses, so a name masks however it is
-// spelled and wherever its value sits. It holds at most 2*384+2 bytes and
-// never a line, and a key is not a candidate when its decoded name is over 64
-// bytes, or its raw form is over 64 bytes without an escape and over
-// 384 with one.
+// The package has no exported stream API. The chunk stream in stream.go is
+// internal and not reachable from outside the package: it joins the member
+// masker and the record rules, and the order in which two stages read each
+// other's output has left a hole in every arrangement tried. It is exported
+// only when both stages read the original bytes and a record is masked whole
+// wherever either one fires.
 //
 // # Budgets
 //
@@ -224,7 +185,7 @@
 // colons, keys and aliases count too. A call that would pass the cap returns
 // "[value withheld: output over 4 MiB sanitize limit]" before the output is
 // built, and the text entry points and the streams write that marker in place
-// of the document, so that limit never erases a record (a Stream still masks a record over its
+// of the document, so that limit never erases a record (a chunk stream still masks a record over its
 // own 64 KiB limit whole). The private key block pass,
 // the masks of values, keys and numbers and the strings are charged as they are
 // produced. A string is redacted with a mask of 64 bytes or less as it comes

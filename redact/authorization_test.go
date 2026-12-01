@@ -33,7 +33,7 @@ func TestDecodedCredentialFieldsAndShape(t *testing.T) {
 	}
 }
 
-// streamFirstForms lists inputs whose Stream output keeps the bytes of a key
+// streamFirstForms lists inputs whose chunkStream output keeps the bytes of a key
 // as written, because the member stage runs before the record rules.
 var streamFirstForms = map[string]string{
 	`{"\u0041uthorization":123,"note":"public"}`: `{"\u0041uthorization":"***","note":"public"}`,

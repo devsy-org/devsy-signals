@@ -33,7 +33,7 @@ func TestStreamKnownSecretEverySplit(t *testing.T) {
 
 func TestNilStreamAndBase(t *testing.T) {
 	t.Parallel()
-	var stream *Stream
+	var stream *chunkStream
 	if got := stream.RedactChunk("unchanged"); got != "" || stream.Flush() != "" {
 		t.Fatal("nil stream wrote data")
 	}

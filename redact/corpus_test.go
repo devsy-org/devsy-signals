@@ -67,7 +67,7 @@ func clip(text string) string {
 	)
 }
 
-func streamOutput(s *Stream, chunks []string) string {
+func streamOutput(s *chunkStream, chunks []string) string {
 	var out strings.Builder
 	for _, chunk := range chunks {
 		out.WriteString(s.RedactChunk(chunk))
