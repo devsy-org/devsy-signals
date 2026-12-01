@@ -12,6 +12,7 @@ const (
 	pemJSONGroup
 	pemJSONString
 	pemJSONDone
+	pemJSONDeep
 	pemJSONRejected
 )
 
@@ -24,6 +25,11 @@ type pemJSONRoll struct {
 	unit    rune
 	high    rune
 	escaped bool
+	wasOpen bool
+}
+
+func newPEMJSONRoll(roll pemRoll) pemJSONRoll {
+	return pemJSONRoll{roll: roll, wasOpen: roll.open}
 }
 
 func (j *pemJSONRoll) feed(text string) {
@@ -45,6 +51,8 @@ func (j *pemJSONRoll) step(c byte) {
 		if !isJSONSpace(c) {
 			j.phase = pemJSONRejected
 		}
+	case pemJSONDeep:
+		j.readDeep(c)
 	case pemJSONRejected:
 	}
 }
@@ -67,13 +75,42 @@ func (j *pemJSONRoll) read(c byte) {
 	inString, escape, hex := j.scanner.state == scanString, j.scanner.escape, j.scanner.hex
 	switch j.scanner.feed(c) {
 	case statusInvalid:
-		j.phase = pemJSONRejected
+		j.reject()
 	case statusDone:
 		j.phase = pemJSONDone
 	case statusIdle, statusOpen:
 		if inString {
 			j.readString(c, escape, hex)
 		}
+	}
+}
+
+func (j *pemJSONRoll) reject() {
+	switch {
+	case j.phase == pemJSONDeep:
+		j.scanner.reset()
+		j.high, j.roll.m = 0, newPEMMatcher(false, "")
+	case j.scanner.tooDeep:
+		j.phase = pemJSONDeep
+		j.scanner.reset()
+		if j.wasOpen && !j.roll.closed {
+			j.roll = pemRoll{}
+		}
+	default:
+		j.phase = pemJSONRejected
+	}
+}
+
+// Beyond the grammar's depth limit, only look for a possible BEGIN. A
+// quoted string found without validating the document cannot authorize END.
+func (j *pemJSONRoll) readDeep(c byte) {
+	if j.roll.open {
+		return
+	}
+	if j.scanner.state == scanString {
+		j.read(c)
+	} else if c == '"' {
+		j.scanner.beginString(false)
 	}
 }
 
@@ -130,9 +167,20 @@ func (j *pemJSONRoll) flushHigh() {
 	j.writeRuneBytes(utf8.RuneError)
 }
 
-func (j *pemJSONRoll) changesBlock(raw pemRoll) bool {
-	if j.phase != pemJSONDone || !j.escaped {
-		return false
+func (j *pemJSONRoll) preferred(raw pemRoll) *pemRoll {
+	if !j.escaped {
+		return nil
 	}
-	return j.roll.closed && !raw.closed || j.roll.open && (!raw.open || j.roll.label != raw.label)
+	if j.phase == pemJSONDeep && j.roll.open && !raw.open {
+		j.roll.closed = raw.closed
+		return &j.roll
+	}
+	if j.phase == pemJSONDone && j.differs(raw) {
+		return &j.roll
+	}
+	return nil
+}
+
+func (j *pemJSONRoll) differs(raw pemRoll) bool {
+	return j.roll.closed != raw.closed || j.roll.open != raw.open || j.roll.label != raw.label
 }

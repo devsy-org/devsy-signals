@@ -60,8 +60,8 @@ func (l *pemLongLine) feed(piece string) {
 }
 
 func (l *pemLongLine) result() *pemRoll {
-	if l.json.changesBlock(l.raw) {
-		return &l.json.roll
+	if decoded := l.json.preferred(l.raw); decoded != nil {
+		return decoded
 	}
 	return &l.raw
 }
@@ -71,7 +71,7 @@ func (p *pemStreamState) roll() pemRoll {
 }
 
 func (p *pemStreamState) rollLongLine() *pemLongLine {
-	return &pemLongLine{raw: p.roll(), json: pemJSONRoll{roll: p.roll()}}
+	return &pemLongLine{raw: p.roll(), json: newPEMJSONRoll(p.roll())}
 }
 
 func (p *pemStreamState) finish(
@@ -118,13 +118,13 @@ func (p *pemStreamState) finishShort(line []byte) pemLine {
 	}
 	prior := *p
 	pem := p.finishRaw(line)
-	decoded := pemJSONRoll{roll: prior.roll()}
+	decoded := newPEMJSONRoll(prior.roll())
 	decoded.feed(string(line))
 	raw := pemRoll{open: p.open, label: p.label, closed: pem.role == pemEndLineRole}
-	if decoded.changesBlock(raw) {
+	if roll := decoded.preferred(raw); roll != nil {
 		*p = prior
 		// The decoded END offset does not index the source bytes.
-		return p.finishLong(&decoded.roll)
+		return p.finishLong(roll)
 	}
 	return pem
 }

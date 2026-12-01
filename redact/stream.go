@@ -423,11 +423,24 @@ func (s *chunkStream) pemEndText(record streamRecord) string {
 	record.start += int64(record.pem.end)
 	tail := s.recordText(record)
 	mask := s.base.Mask()
+	if tail == "" || badPEMEndRecord(text) {
+		return mask
+	}
 	// Dropping the prefix can hide an ordinary rule that would mask the tail.
 	if !strings.HasSuffix(s.base.Redact(text), tail) && s.lineNeedsMask(text, s.base.jsonMask()) {
 		return mask
 	}
 	return mask + tail
+}
+
+func badPEMEndRecord(text string) bool {
+	var tracker recordTracker
+	for i := range len(text) {
+		if tracker.feed(text[i]) {
+			tracker.retry(text[i])
+		}
+	}
+	return tracker.finish()
 }
 
 func (s *chunkStream) recordText(record streamRecord) string {

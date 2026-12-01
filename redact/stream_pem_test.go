@@ -127,6 +127,63 @@ func TestStreamPEMMalformedJSONDoesNotCloseBlock(t *testing.T) {
 	assertPEMAtSplits(t, input, "***\n***\n***\n***\npublic\n")
 }
 
+func TestStreamPEMEndCannotExposeMalformedValue(t *testing.T) {
+	t.Parallel()
+	end := `{"note":"` + pemEndRSA + " synthetic-unclosed-value"
+	assertPEMAtSplits(t, pemBeginRSA+"\n"+end+"\npublic\n", "***\n***\npublic\n")
+}
+
+func TestStreamPEMOpenerAtAndPastJSONDepth(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []int{128, 129} {
+		line := strings.Repeat(
+			"[",
+			depth,
+		) + `"-----\u0042EGIN RSA PRIVATE KEY-----"` + strings.Repeat(
+			"]",
+			depth,
+		)
+		want := (*Redactor)(nil).Redact(line)
+		if depth > 128 {
+			want = defaultMask
+		}
+		assertPEMAtSplits(
+			t,
+			line+"\nsynthetic-body\n"+pemEndRSA+"\npublic\n",
+			want+"\n***\n***\npublic\n",
+		)
+	}
+}
+
+func TestStreamPEMDeepJSONCannotCloseBlock(t *testing.T) {
+	t.Parallel()
+	const depth = 129
+	line := strings.Repeat(
+		"[",
+		depth,
+	) + `"-----\u0045ND RSA PRIVATE KEY-----"` + strings.Repeat(
+		"]",
+		depth,
+	)
+	input := pemBeginRSA + "\n" + line + "\nsynthetic-body\n" + pemEndRSA + "\npublic\n"
+	assertPEMAtSplits(t, input, "***\n***\n***\n***\npublic\n")
+}
+
+func TestStreamPEMMixedJSONTransitions(t *testing.T) {
+	t.Parallel()
+	const markers = pemEndRSA + ` -----BEGIN EC PRIVATE KEY----- -----\u0045ND EC PRIVATE KEY-----`
+	const want = "***\n***\npublic\n"
+	assertPEMAtSplits(t, pemBeginRSA+"\n"+`{"note":"`+markers+"\"}\npublic\n", want)
+	prefix := pemBeginRSA + "\n" + `{"padding":"` + strings.Repeat("x", 64*1024) + `","note":"`
+	assertPEMNearCuts(
+		t,
+		prefix+markers+"\"}\npublic\n",
+		want,
+		len(prefix),
+		len(prefix)+len(markers)-20,
+	)
+}
+
 func TestStreamPEMUsesBoundedLabelAcrossLongLines(t *testing.T) {
 	t.Parallel()
 	label := strings.Repeat("W", 64*1024-len(" PRIVATE KEY")) + " PRIVATE KEY"
