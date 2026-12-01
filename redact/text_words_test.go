@@ -1,10 +1,14 @@
 package redact
 
 import (
+	"strings"
 	"testing"
 )
 
-const tokenMasked = tokenWord + " ***"
+const (
+	tokenMasked       = tokenWord + " ***"
+	quotedTokenMasked = tokenWord + ` "***" tail`
+)
 
 type wordCase struct {
 	name, input, want string
@@ -65,6 +69,54 @@ func TestSecretSetValueIsMasked(t *testing.T) {
 	})
 }
 
+func TestFlagMatcherCaseVariants(t *testing.T) {
+	t.Parallel()
+	const value = "Value"
+	names := []string{
+		keyPassword, "passphrase", "PaSs", "PwD", tokenWord, "secret", "api-key",
+		"access-token", "client-secret", "private-key", "AuTh", "psk",
+	}
+	r := New(Options{})
+	for _, name := range names {
+		for _, dashes := range []string{"-", "--"} {
+			checkFlagCases(t, r, "run "+dashes, name)
+		}
+	}
+	for _, command := range flagLetterCases("Secret Set") {
+		checkFlagCases(t, r, command+" name --", value)
+	}
+	for _, name := range []string{"verbose", "output", "Author", value, "pwdx"} {
+		for _, spelling := range flagLetterCases(name) {
+			input := "run --" + spelling + " keep-this tail"
+			if got := r.Redact(input); got != input {
+				t.Errorf("ordinary flag %q changed to %q", spelling, got)
+			}
+		}
+	}
+}
+
+func flagLetterCases(name string) []string {
+	name = strings.ToLower(name)
+	upper, mixed := strings.ToUpper(name), []byte(name)
+	for i := 0; i < len(mixed); i += 2 {
+		mixed[i] = upper[i]
+	}
+	return []string{name, upper, upper[:1] + name[1:], string(mixed)}
+}
+
+func checkFlagCases(t *testing.T, r *Redactor, prefix, name string) {
+	t.Helper()
+	for _, spelling := range flagLetterCases(name) {
+		for _, separator := range []string{" ", "="} {
+			start := prefix + spelling + separator
+			want := start + defaultMask + " tail"
+			if got := r.Redact(start + "sample-value-123 tail"); got != want {
+				t.Errorf("%q: got %q, want %q", start, got, want)
+			}
+		}
+	}
+}
+
 func TestSecretSetRuleStaysScoped(t *testing.T) {
 	t.Parallel()
 	runWordCases(t, []wordCase{
@@ -109,12 +161,24 @@ func TestTokenWordValueIsMasked(t *testing.T) {
 		{"stops at quote", "say 'token abc12345678' now", "say 'token ***' now"},
 		{"stops at comma", "token abc12345678, next", "token ***, next"},
 		{"after a rejected candidate", "token token hunter2xyz", "token token ***"},
-		{"double quoted", "token \"canary-aaaa1111\" tail", "token \"***\" tail"},
+		{"double quoted", "token \"canary-aaaa1111\" tail", quotedTokenMasked},
 		{"single quoted", "token 'canary-aaaa1111' tail", "token '***' tail"},
 		{"quoted with blank", "token \"canary aaaa1111\"", "token \"***\""},
 		{"id with letter", "token abc12345", tokenMasked},
 		{"date lookalike without separator", "token 20241125abc", tokenMasked},
 		{"not a full timestamp", "token 2024T10:00:00Z", tokenMasked},
+	})
+}
+
+func TestTokenWordQuoteBinding(t *testing.T) {
+	t.Parallel()
+	runWordCases(t, []wordCase{
+		{"escaped double quote", `token "sample1\"sample2" tail`, quotedTokenMasked},
+		{"escaped single quote", `token 'sample1\'sample2' tail`, `token '***' tail`},
+		{"escaped backslash", `token "sample123\\" tail`, quotedTokenMasked},
+		{"unclosed at EOF", `token "sample123`, `token "***`},
+		{"unclosed at line end", "token 'sample123\r\nnext", "token '***\r\nnext"},
+		{"incomplete escape", `token "sample123\`, `token "***\`},
 	})
 }
 
@@ -131,7 +195,6 @@ func TestTokenWordRuleKeepsProse(t *testing.T) {
 		{"suffixed word", "tokenizer abcdefgh1", "tokenizer abcdefgh1"},
 		{"no blank", "token:", "token:"},
 		{"nothing after", tokenWord, tokenWord},
-		{"unclosed quote", "token \"canary-aaaa1111", "token \"canary-aaaa1111"},
 		{"quoted digits only", "token \"12345678\"", "token \"12345678\""},
 		{"quoted date", "token \"2024-11-25T10:00:00Z\"", "token \"2024-11-25T10:00:00Z\""},
 		{"quoted short", "token \"ab12\"", "token \"ab12\""},

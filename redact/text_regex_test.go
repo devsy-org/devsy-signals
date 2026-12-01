@@ -45,11 +45,11 @@ var (
 	)
 	secretSetPattern     = regexp.MustCompile(`\bsecret[ \t\v\f]+set\b`)
 	secretSetFlagPattern = regexp.MustCompile(
-		`(?:^|[^A-Za-z0-9_.-])--value(?:=(` + secretText + `)|[ \t\v\f]+(` + flagText + `))`,
+		`(?:^|[^A-Za-z0-9_.-])(?i:--value)(?:=(` + secretText + `)|[ \t\v\f]+(` + flagText + `))`,
 	)
 	tokenWordStart   = regexp.MustCompile(`\btoken`)
 	tokenWordPattern = regexp.MustCompile(
-		`^token[ \t\v\f]+(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s\v"',;&]+))`,
+		`^token[ \t\v\f]+(?:"((?:[^"\\\r\n]|\\[^\r\n])*)|'((?:[^'\\\r\n]|\\[^\r\n])*)|([^\s\v"',;&]+))`,
 	)
 	letterPattern   = regexp.MustCompile(`[A-Za-z]`)
 	digitPattern    = regexp.MustCompile(`[0-9]`)
