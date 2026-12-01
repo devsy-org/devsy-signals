@@ -7,6 +7,7 @@ type recordTracker struct {
 	deep       deepRecord
 	bad        bool
 	arrayValue bool
+	continued  bool
 	prev       byte
 }
 
@@ -23,24 +24,40 @@ func (t *recordTracker) feed(c byte) bool {
 	case t.scanner.open():
 		return t.feedJSON(c)
 	case (c == '{' || c == '[') && prev != '"' && !t.bad:
-		t.scanner.reset()
-		t.arrayValue = false
-		t.scanner.feed(c)
+		t.start(c)
 	}
 	return false
 }
 
+func (t *recordTracker) start(c byte) {
+	t.scanner.reset()
+	t.arrayValue = false
+	t.scanner.feed(c)
+}
+
+func (t *recordTracker) retry(c byte) {
+	if c == '{' || c == '[' {
+		t.start(c)
+	}
+}
+
 func (t *recordTracker) feedJSON(c byte) bool {
-	arrayColon := c == ':' && t.scanner.state == scanAfter && t.scanner.top() == '['
+	arrayValue := t.afterArrayValue()
 	switch t.scanner.feed(c) {
 	case statusOpen:
 		t.noteArrayValue()
 	case statusInvalid:
-		return t.reject(c, arrayColon)
+		t.arrayValue = t.arrayValue || arrayValue
+		return t.reject(c, c == ':' && arrayValue && !t.continued)
 	default:
 		return false
 	}
 	return false
+}
+
+func (t *recordTracker) afterArrayValue() bool {
+	s := &t.scanner
+	return s.top() == '[' && (s.state == scanAfter || t.completeNumber())
 }
 
 func (t *recordTracker) reject(c byte, arrayColon bool) bool {
@@ -51,7 +68,7 @@ func (t *recordTracker) reject(c byte, arrayColon bool) bool {
 	}
 	formed := t.formed()
 	t.bad = t.bad || (formed && t.scanner.exposed && !arrayColon)
-	return !t.bad && !formed
+	return !t.bad
 }
 
 func (t *recordTracker) noteArrayValue() {
@@ -76,7 +93,12 @@ func (t *recordTracker) incompleteValue() bool {
 	if !s.open() || !s.inValueOrArray() {
 		return false
 	}
-	return t.formed() || (s.top() == '[' && s.state == scanNumber && s.number.terminal())
+	return t.formed() || (s.top() == '[' && t.completeNumber())
+}
+
+func (t *recordTracker) completeNumber() bool {
+	s := &t.scanner
+	return s.state == scanNumber && s.number.terminal()
 }
 
 func (t *recordTracker) reset() {

@@ -44,6 +44,7 @@ type chunkStream struct {
 	recordStart int64
 	held        []byte
 	heldEnd     byte
+	heldCRLF    bool
 	members     memberMasker
 }
 
@@ -51,6 +52,7 @@ type streamRecord struct {
 	data       []byte
 	start, end int64
 	delimiter  byte
+	crlf       bool
 	bad        bool
 }
 
@@ -182,14 +184,19 @@ func (s *chunkStream) buffer(text string) {
 func (s *chunkStream) track(c byte) {
 	rejected := s.tracker.feed(c)
 	if !s.recovering {
+		if rejected {
+			s.tracker.retry(c)
+		}
 		return
 	}
-	s.lineTracker.feed(c)
+	if s.lineTracker.feed(c) {
+		s.lineTracker.retry(c)
+	}
 	if rejected {
 		s.releaseHeld()
 		s.tracker, s.lineTracker = s.lineTracker, s.tracker
 	}
-	if rejected || !s.tracker.open() || s.tracker.formed() {
+	if rejected || !s.tracker.open() || s.tracker.bad {
 		s.recovering = false
 		s.lineTracker.reset()
 	}
@@ -198,14 +205,14 @@ func (s *chunkStream) track(c byte) {
 // Recover at the physical line boundary without storing a replay copy or
 // rescanning an overlong line.
 func (s *chunkStream) releaseHeld() {
-	data := s.held
-	if len(data) != 0 {
-		data = data[:len(data)-1]
+	record := streamRecord{
+		start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd, crlf: s.heldCRLF,
 	}
-	s.records = append(s.records, streamRecord{
-		data: data, start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd,
-	})
-	s.recordStart, s.held, s.heldEnd = s.lineStart, nil, 0
+	if len(s.held) != 0 {
+		record.data = s.held[:record.contentLength()]
+	}
+	s.records = append(s.records, record)
+	s.recordStart, s.held, s.heldEnd, s.heldCRLF = s.lineStart, nil, 0, false
 }
 
 func (s *chunkStream) scan(text string) {
@@ -278,7 +285,8 @@ func (s *chunkStream) finishLine(delimiter byte) {
 }
 
 func (s *chunkStream) continueRecord(delimiter byte) {
-	if s.offset-s.recordStart <= streamLineLimit+1 {
+	s.heldCRLF = delimiter == '\n' && s.heldEnd == '\r' && s.offset-s.lineStart == 1
+	if s.offset-s.recordStart <= streamLineLimit+2 {
 		s.held = append(s.held, s.line...)
 		s.held = append(s.held, delimiter)
 	} else {
@@ -286,7 +294,8 @@ func (s *chunkStream) continueRecord(delimiter byte) {
 	}
 	s.line = nil
 	s.heldEnd = delimiter
-	s.recovering = !s.tracker.bad && !s.tracker.formed()
+	s.tracker.continued = true
+	s.recovering = !s.tracker.bad
 	s.lineTracker.reset()
 }
 
@@ -298,11 +307,12 @@ func (s *chunkStream) closeRecord(delimiter byte) {
 	if record.contentLength() <= streamLineLimit {
 		record.data = s.line
 		if len(s.held) != 0 {
-			record.data = append(s.held, s.line...)
+			s.held = append(s.held, s.line...)
+			record.data = s.held
 		}
 	}
 	s.records = append(s.records, record)
-	s.line, s.held, s.heldEnd = nil, nil, 0
+	s.line, s.held, s.heldEnd, s.heldCRLF = nil, nil, 0, false
 	s.recovering = false
 	s.lineTracker.reset()
 	s.recordStart = s.offset
@@ -346,6 +356,9 @@ func (s *chunkStream) writeRecord(output *strings.Builder, record streamRecord) 
 		s.secrets = s.secrets[1:]
 	}
 	output.WriteString(s.recordText(record))
+	if record.crlf {
+		output.WriteByte('\r')
+	}
 	if record.delimiter != 0 {
 		output.WriteByte(record.delimiter)
 	}
@@ -381,9 +394,7 @@ func (s *chunkStream) physicalLineMasks(text string) bool {
 		if cut >= 0 {
 			line = text[:cut]
 		}
-		masked := s.base.Redact(line)
-		if masked != line && strings.ReplaceAll(masked, jsonMask, defaultMask) !=
-			strings.ReplaceAll(line, jsonMask, defaultMask) {
+		if s.lineNeedsMask(line, jsonMask) {
 			return true
 		}
 		if cut < 0 {
@@ -393,9 +404,24 @@ func (s *chunkStream) physicalLineMasks(text string) bool {
 	}
 }
 
+func (s *chunkStream) lineNeedsMask(line, jsonMask string) bool {
+	masked := s.base.Redact(line)
+	if masked == line || strings.ReplaceAll(masked, jsonMask, defaultMask) ==
+		strings.ReplaceAll(line, jsonMask, defaultMask) {
+		return false
+	}
+	// A mask changes when its spelling changes. JSON normalization does not.
+	probe := *s.base
+	probe.mask = "###"
+	return probe.Redact(line) != masked
+}
+
 func (r streamRecord) contentLength() int64 {
 	length := r.end - r.start
 	if r.delimiter != 0 {
+		length--
+	}
+	if r.crlf {
 		length--
 	}
 	return length

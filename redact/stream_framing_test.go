@@ -39,7 +39,7 @@ func TestStreamStrayOpenerDoesNotConsumeLineBudget(t *testing.T) {
 
 func TestStreamMasksMalformedArrayAfterParsedElement(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"123", "null", "{}", "[]"} {
+	for _, value := range []string{"123", "false", "{}", "[]"} {
 		for _, ending := range lineEndings {
 			prefix := "[" + ending + value + "," + ending
 			input := prefix + "sample-value" + ending + keepTail + ending
