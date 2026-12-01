@@ -113,13 +113,13 @@ func (p *pemStreamState) finishLong(roll *pemRoll) pemLine {
 }
 
 func (p *pemStreamState) finishShort(line []byte) pemLine {
-	if bytes.IndexByte(line, '\\') < 0 {
-		return p.finishRaw(line)
-	}
 	prior := *p
-	pem := p.finishRaw(line)
+	pem, rawEnd := p.finishRaw(line)
+	if bytes.IndexByte(line, '\\') < 0 {
+		return pem
+	}
 	decoded := newPEMJSONRoll(prior.roll())
-	decoded.feed(string(line), pem.end)
+	decoded.feed(string(line), rawEnd)
 	raw := pemRoll{open: p.open, label: p.label, closed: pem.role == pemEndLineRole}
 	if roll := decoded.preferred(raw); roll != nil {
 		*p = prior
@@ -129,27 +129,27 @@ func (p *pemStreamState) finishShort(line []byte) pemLine {
 	return pem
 }
 
-func (p *pemStreamState) finishRaw(line []byte) pemLine {
+func (p *pemStreamState) finishRaw(line []byte) (pemLine, int) {
 	if !bytes.Contains(line, []byte("----")) {
 		if p.open {
-			return pemLine{role: pemBodyLine}
+			return pemLine{role: pemBodyLine}, 0
 		}
-		return pemLine{}
+		return pemLine{}, 0
 	}
 	text := string(line)
 	if !p.open {
 		if label, open := pemOpenIn(text); open {
 			p.setBlock(label, true)
-			return pemLine{role: pemBeginLineRole}
+			return pemLine{role: pemBeginLineRole}, 0
 		}
-		return pemLine{}
+		return pemLine{}, 0
 	}
-	end, closed := pemEndFrom(text, 0, p.label)
+	end, rawEnd, closed := pemEndOffsets(text, 0, p.label)
 	if !closed {
-		return pemLine{role: pemBodyLine}
+		return pemLine{role: pemBodyLine}, 0
 	}
 	p.setBlock(pemOpenIn(text[end:]))
-	return pemLine{role: pemEndLineRole, end: end}
+	return pemLine{role: pemEndLineRole, end: end}, rawEnd
 }
 
 func (p *pemStreamState) flushMarker(mask string) string {

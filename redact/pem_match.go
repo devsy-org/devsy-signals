@@ -280,9 +280,16 @@ func pemBeginFrom(text string, from int) (pemBegun, bool) {
 // pemEndFrom returns the offset after the first END marker at or after from
 // whose label equals label. An END marker with another label is body.
 func pemEndFrom(text string, from int, label string) (int, bool) {
-	m := newPEMMatcher(true, label)
-	_, end, ok := pemFind(text, from, &m)
+	end, _, ok := pemEndOffsets(text, from, label)
 	return end, ok
+}
+
+// The suffix offset can include trailing dashes that the matcher did not
+// consume. They may belong to another marker after decoding escapes.
+func pemEndOffsets(text string, from int, label string) (end, markerEnd int, ok bool) {
+	m := newPEMMatcher(true, label)
+	_, end, ok = pemFind(text, from, &m)
+	return end, from + m.pos, ok
 }
 
 // pemBlock matches the first private key block at or after i, from its BEGIN

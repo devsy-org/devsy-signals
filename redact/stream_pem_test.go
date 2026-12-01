@@ -193,7 +193,7 @@ func TestStreamPEMDoesNotUseAnEarlierRawENDOffset(t *testing.T) {
 
 func TestStreamPEMDeepConflictingOpenersFailClosed(t *testing.T) {
 	t.Parallel()
-	const markers = `"-----\u0042EGIN RSA PRIVATE KEY-----","-----BEGIN EC PRIVATE KEY-----"`
+	const markers = `"-----\u0042EGIN RSA PRIVATE KEY-----","` + labBeginE + `"`
 	input := deepPEMLine(
 		markers,
 	) + "\n-----END EC PRIVATE KEY-----\nsynthetic-body\n" + pemEndRSA + "\n"
@@ -219,6 +219,18 @@ func TestStreamPEMDeepOpenerFollowsLongRawEND(t *testing.T) {
 	head := pemBeginRSA + "\n" + line + "\n"
 	input := head + "synthetic-body\n-----END EC PRIVATE KEY-----\npublic\n"
 	assertPEMNearCuts(t, input, "***\n***\n***\n***\npublic\n", len(head)-len(begin)-129)
+}
+
+func TestStreamPEMAdjacentEscapedOpenerFollowsRawEND(t *testing.T) {
+	t.Parallel()
+	const markers = `"` + pemEndRSA + `-----\u0042EGIN EC PRIVATE KEY-----"`
+	const tail = "\nsynthetic-body\n-----END EC PRIVATE KEY-----\npublic\n"
+	const want = "***\n***\n***\n***\npublic\n"
+	input := pemBeginRSA + "\n" + deepPEMLine(markers) + tail
+	assertPEMAtSplits(t, input, want)
+	padding := `"` + strings.Repeat("x", 64*1024) + `",`
+	input = pemBeginRSA + "\n" + deepPEMLine(padding+markers) + tail
+	assertPEMNearCuts(t, input, want, len(input)-len(tail)-129-len(markers)+len(pemEndRSA))
 }
 
 func deepPEMLine(content string) string {
