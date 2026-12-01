@@ -186,7 +186,8 @@
 // "[value withheld: output over 4 MiB sanitize limit]" before the output is
 // built, and the text entry points and the streams write that marker in place
 // of the document, so that limit never erases a record (a chunk stream still masks a record over its
-// own 64 KiB limit whole). The private key block pass,
+// own 64 KiB limit whole, counted after its member masker has shortened or
+// lengthened the record). The private key block pass,
 // the masks of values, keys and numbers and the strings are charged as they are
 // produced. A string is redacted with a mask of 64 bytes or less as it comes
 // and its output is charged; with a longer mask it is redacted first with a

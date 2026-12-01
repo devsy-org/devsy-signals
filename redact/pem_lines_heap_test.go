@@ -11,7 +11,7 @@ import (
 // process wide, so the test runs serially.
 //
 //nolint:paralleltest // heap counters are per process
-func TestPEMBlockPastTheCapRetainsNothingPerLine(t *testing.T) {
+func TestShortRecordsAfterABeginLineRetainNothingPerLine(t *testing.T) {
 	const lineCount, growthLimit = 2 << 20, 4 << 20
 	stream := openStream(New(Options{}))
 	_ = stream.RedactChunk(pemBeginLine + "\n")

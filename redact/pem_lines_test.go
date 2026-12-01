@@ -10,9 +10,9 @@ const (
 	pemEndLine   = "-----END PRIVATE KEY-----"
 )
 
-// After the cap a block costs nothing: 16 MiB of one-byte lines are processed in
-// linear time and the record slice does not keep the spent slots.
-func TestPEMBlockPastTheCapHoldsNothingPerLine(t *testing.T) {
+// Short records after a BEGIN line cost nothing: 16 MiB of one-byte lines are
+// processed in linear time and the record slice does not keep the spent slots.
+func TestShortRecordsAfterABeginLineHoldNothingPerLine(t *testing.T) {
 	t.Parallel()
 	r := New(Options{})
 	stream := openStream(r)
