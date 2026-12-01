@@ -1,0 +1,124 @@
+package redact
+
+import "bytes"
+
+const (
+	pemCapTag  = " [private key block passed 64 KiB: later lines are not masked as a block]"
+	pemOpenTag = " [unterminated private key block]"
+)
+
+type pemLineRole uint8
+
+const (
+	pemOrdinary pemLineRole = iota
+	pemBeginLineRole
+	pemBodyLine
+	pemEndLineRole
+	pemLFTail
+)
+
+type pemLine struct {
+	role pemLineRole
+	end  int
+}
+
+type pemStreamState struct {
+	label      string
+	body       int64
+	open       bool
+	lastCR     bool
+	lineEnded  bool
+	capPending bool
+}
+
+func (p *pemStreamState) startLine(text string, delimiter byte) {
+	tail := p.lastCR && text == "" && delimiter == '\n'
+	if p.open && p.body >= streamLineLimit && !tail {
+		p.setBlock("", false)
+		p.capPending = true
+	}
+}
+
+func (p *pemStreamState) setBlock(label string, open bool) {
+	p.label, p.open, p.body = label, open, 0
+}
+
+func (p *pemStreamState) takeCapMarker() bool {
+	pending := p.capPending
+	p.capPending = false
+	return pending
+}
+
+func (p *pemStreamState) roll() *pemRoll {
+	return &pemRoll{open: p.open, label: p.label, m: newPEMMatcher(p.open, p.label)}
+}
+
+func (p *pemStreamState) finish(line []byte, length int64, delimiter byte, roll *pemRoll) pemLine {
+	tail := p.lastCR && length == 1 && delimiter == '\n'
+	p.lastCR, p.lineEnded = delimiter == '\r', delimiter != 0
+	if p.open && tail {
+		// Count the LF only when the CR was on a body line, not the BEGIN line.
+		if p.body > 0 {
+			p.body++
+		}
+		return pemLine{role: pemLFTail}
+	}
+	if p.open {
+		p.body += length
+	}
+	if roll != nil {
+		return p.finishLong(roll)
+	}
+	return p.finishShort(line)
+}
+
+func (p *pemStreamState) finishLong(roll *pemRoll) pemLine {
+	if p.open {
+		if roll.closed {
+			p.setBlock(roll.label, roll.open)
+		}
+		return pemLine{role: pemBodyLine}
+	}
+	if roll.open {
+		p.setBlock(roll.label, true)
+		return pemLine{role: pemBeginLineRole}
+	}
+	return pemLine{}
+}
+
+func (p *pemStreamState) finishShort(line []byte) pemLine {
+	if !bytes.Contains(line, []byte("----")) {
+		if p.open {
+			return pemLine{role: pemBodyLine}
+		}
+		return pemLine{}
+	}
+	text := string(line)
+	if !p.open {
+		if label, open := pemOpenIn(text); open {
+			p.setBlock(label, true)
+			return pemLine{role: pemBeginLineRole}
+		}
+		return pemLine{}
+	}
+	end, closed := pemEndFrom(text, 0, p.label)
+	if !closed {
+		return pemLine{role: pemBodyLine}
+	}
+	p.setBlock(pemOpenIn(text[end:]))
+	return pemLine{role: pemEndLineRole, end: end}
+}
+
+func (p *pemStreamState) flushMarker(mask string) string {
+	if !p.open {
+		return ""
+	}
+	tag := pemOpenTag
+	if p.body >= streamLineLimit {
+		tag = pemCapTag
+	}
+	if p.lineEnded {
+		return mask + tag + "\n"
+	}
+	return "\n" + mask + tag
+}

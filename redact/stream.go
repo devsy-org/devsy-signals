@@ -20,9 +20,8 @@ const streamLineLimit = 64 * 1024
 // bracket of a value from the member masker, but it lets the member masker
 // hide text from the record rules: a one-line private key block loses its
 // BEGIN line, and the 64 KiB limit is counted after the member masker shortens
-// a value. Both are open until the stages read the original bytes. A
-// multi-line private key masks only its BEGIN line, and folded headers and
-// overlong plain lines differ from one-shot Redact.
+// a value. Both are open until the stages read the original bytes. Folded
+// headers and overlong plain lines still differ from one-shot Redact.
 type chunkStream struct {
 	mu        sync.Mutex
 	base      *Redactor
@@ -46,6 +45,8 @@ type chunkStream struct {
 	heldEnd     byte
 	heldCRLF    bool
 	members     memberMasker
+	pem         pemStreamState
+	pemRoll     *pemRoll
 }
 
 type streamRecord struct {
@@ -54,6 +55,8 @@ type streamRecord struct {
 	delimiter  byte
 	crlf       bool
 	bad        bool
+	pem        pemLine
+	pemCap     bool
 }
 
 type byteSpan struct {
@@ -123,9 +126,11 @@ func (s *chunkStream) Flush() string {
 		s.finishLine(0)
 	}
 	s.drain(&output, s.offset)
+	output.WriteString(s.pem.flushMarker(s.base.Mask()))
 	s.search = matchScan{}
 	s.offset, s.lineStart, s.recordStart = 0, 0, 0
 	s.secrets = nil
+	s.pem = pemStreamState{}
 	return output.String()
 }
 
@@ -159,22 +164,39 @@ func (s *chunkStream) maskMembers(text string) string {
 }
 
 func (s *chunkStream) ingest(text string, delimiter byte) {
+	if s.offset == s.lineStart {
+		s.pem.startLine(text, delimiter)
+	}
 	s.buffer(text)
 	s.scan(text)
-	for i := range len(text) {
-		s.track(text[i])
-	}
+	s.trackLine(text)
 	if delimiter != 0 {
 		s.scanDelimiter(delimiter)
-		s.track(delimiter)
+		if !s.pem.open {
+			s.track(delimiter)
+		}
 		s.finishLine(delimiter)
+	}
+}
+
+func (s *chunkStream) trackLine(text string) {
+	if s.pem.open {
+		return
+	}
+	for i := range len(text) {
+		s.track(text[i])
 	}
 }
 
 // Keep the current line separate until the tracker commits to the record.
 func (s *chunkStream) buffer(text string) {
 	switch {
+	case s.pemRoll != nil:
+		s.pemRoll.feed(text)
 	case int64(len(text)) > streamLineLimit-(s.offset-s.lineStart):
+		s.pemRoll = s.pem.roll()
+		s.pemRoll.feed(string(s.line))
+		s.pemRoll.feed(text)
 		s.line = nil
 	default:
 		s.line = append(s.line, text...)
@@ -207,6 +229,7 @@ func (s *chunkStream) track(c byte) {
 func (s *chunkStream) releaseHeld() {
 	record := streamRecord{
 		start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd, crlf: s.heldCRLF,
+		pemCap: s.pem.takeCapMarker(),
 	}
 	record.setData(s.held)
 	s.records = append(s.records, record)
@@ -274,10 +297,12 @@ func appendSpan(spans []byteSpan, span byteSpan) []byteSpan {
 }
 
 func (s *chunkStream) finishLine(delimiter byte) {
-	if delimiter != 0 && s.tracker.open() {
+	pem := s.pem.finish(s.line, s.offset-s.lineStart, delimiter, s.pemRoll)
+	s.pemRoll = nil
+	if delimiter != 0 && pem.role == pemOrdinary && s.tracker.open() {
 		s.continueRecord(delimiter)
 	} else {
-		s.closeRecord(delimiter)
+		s.closeRecord(delimiter, pem)
 	}
 	s.lineStart = s.offset
 }
@@ -303,10 +328,14 @@ func (s *chunkStream) canHoldLine() bool {
 	return length <= streamLineLimit+2 && int64(len(s.held)+len(s.line)) == length-1
 }
 
-func (s *chunkStream) closeRecord(delimiter byte) {
+func (s *chunkStream) closeRecord(delimiter byte, pem pemLine) {
 	record := streamRecord{
 		start: s.recordStart, end: s.offset,
 		delimiter: delimiter, bad: s.tracker.finish(),
+		pem: pem, pemCap: s.pem.takeCapMarker(),
+	}
+	if pem.role == pemBeginLineRole && s.recordStart != s.lineStart {
+		record.pem.role = pemBodyLine
 	}
 	if record.contentLength() <= streamLineLimit {
 		record.data = s.line
@@ -359,13 +388,35 @@ func (s *chunkStream) writeRecord(output *strings.Builder, record streamRecord) 
 	for len(s.secrets) > 0 && s.secrets[0].end <= record.start {
 		s.secrets = s.secrets[1:]
 	}
-	output.WriteString(s.recordText(record))
+	if record.pemCap {
+		output.WriteString(s.base.Mask() + pemCapTag + "\n")
+	}
+	output.WriteString(s.pemRecordText(record))
 	if record.crlf {
 		output.WriteByte('\r')
 	}
 	if record.delimiter != 0 {
 		output.WriteByte(record.delimiter)
 	}
+}
+
+func (s *chunkStream) pemRecordText(record streamRecord) string {
+	switch record.pem.role {
+	case pemBodyLine:
+		return s.base.Mask()
+	case pemEndLineRole:
+		record.data = record.data[record.pem.end:]
+		record.start += int64(record.pem.end)
+		return s.base.Mask() + s.recordText(record)
+	case pemLFTail:
+		return ""
+	case pemBeginLineRole:
+		if record.contentLength() > streamLineLimit || record.bad {
+			return s.base.Mask()
+		}
+	case pemOrdinary:
+	}
+	return s.recordText(record)
 }
 
 func (s *chunkStream) recordText(record streamRecord) string {

@@ -1,0 +1,155 @@
+package redact
+
+import (
+	"strings"
+	"testing"
+)
+
+const (
+	streamPEMCapTag  = "*** [private key block passed 64 KiB: later lines are not masked as a block]"
+	streamPEMOpenTag = "*** [unterminated private key block]"
+)
+
+func TestStreamPEMBlockFollowsChunks(t *testing.T) {
+	t.Parallel()
+	for _, eol := range []string{"\n", "\r", "\r\n"} {
+		input := strings.Join([]string{
+			"prefix " + pemBeginRSA, "{\"note\":[", "", "-----END EC PRIVATE KEY-----",
+			pemBeginRSA, "fake-key-body", pemEndRSA + " suffix", "after", "",
+		}, eol)
+		want := strings.Join([]string{
+			"prefix ***",
+			defaultMask,
+			defaultMask,
+			defaultMask,
+			defaultMask,
+			defaultMask,
+			"*** suffix",
+			"after",
+			"",
+		}, eol)
+		assertPEMAtSplits(t, input, want)
+	}
+}
+
+func TestStreamPEMCapResumesOnNextLine(t *testing.T) {
+	t.Parallel()
+	const limit = 64 * 1024
+	for _, tail := range []string{"\n", "\r", "\r\n"} {
+		body := strings.Repeat("x", limit-len(tail))
+		input := pemBeginRSA + "\r\n" + body + tail
+		want := "***\r\n***" + tail + streamPEMCapTag + "\n"
+		assertPEMNearCuts(t, input, want, len(input))
+		assertPEMNearCuts(t, input+"after\n"+pemBeginRSA+"\nmore", want+
+			"after\n***\n***\n"+streamPEMOpenTag, len(input), len(input)+len("after\n"))
+	}
+}
+
+func TestStreamPEMCapAtFlushWithoutLineBreak(t *testing.T) {
+	t.Parallel()
+	input := pemBeginRSA + "\n" + strings.Repeat("x", 64*1024)
+	assertPEMNearCuts(t, input, "***\n***\n"+streamPEMCapTag, len(input))
+}
+
+func TestStreamPEMCapNeverSplitsCRLF(t *testing.T) {
+	t.Parallel()
+	input := pemBeginRSA + "\r\n" + strings.Repeat("x", 64*1024-1) + "\r\n"
+	want := "***\r\n***\r\n" + streamPEMCapTag + "\n"
+	assertPEMNearCuts(t, input, want, len(input))
+	assertPEMNearCuts(t, input+"after\n", want+"after\n", len(input))
+}
+
+func TestStreamPEMCapDoesNotCountBeginCRLF(t *testing.T) {
+	t.Parallel()
+	input := pemBeginRSA + "\r\n" + strings.Repeat("x", 64*1024-2) + "\n" + pemEndRSA + "\n"
+	assertPEMNearCuts(t, input, "***\r\n***\n***\n", len(pemBeginRSA), len(input)-len(pemEndRSA)-1)
+}
+
+func TestStreamPEMOpenAndCloseOnOverlongLines(t *testing.T) {
+	t.Parallel()
+	padding := strings.Repeat("x", 64*1024)
+	input := padding + pemBeginRSA + "\nbody\n" + padding + pemEndRSA + "\npublic\n"
+	assertPEMNearCuts(
+		t,
+		input,
+		"***\n***\n***\npublic\n",
+		len(padding),
+		len(input)-len("\npublic\n"),
+	)
+}
+
+func TestStreamPEMSeparatesBodyFromJSONRecords(t *testing.T) {
+	t.Parallel()
+	assertPEMAtSplits(t,
+		"{\"note\":\""+pemBeginRSA+"\"}\nbody\n"+pemEndRSA+"\n{\"note\":\n\"safe\"}\n",
+		"{\"note\":\"***\"}\n***\n***\n{\"note\":\n\"safe\"}\n")
+	assertPEMAtSplits(t,
+		"[0,\n\""+pemBeginRSA+"\",\n\"body\",\n"+pemEndRSA+"\n{\"note\":\n\"safe\"}\n",
+		"***\n***\n***\n{\"note\":\n\"safe\"}\n")
+}
+
+func TestStreamPEMUsesBoundedLabelAcrossLongLines(t *testing.T) {
+	t.Parallel()
+	label := strings.Repeat("W", 64*1024-len(" PRIVATE KEY")) + " PRIVATE KEY"
+	begin, end := "-----BEGIN "+label+"-----", "-----END "+label+"-----"
+	input := begin + "\nbody\n" + end + "\npublic\n"
+	assertPEMNearCuts(t, input, "***\n***\n***\npublic\n", len(begin), len(input)-len("\npublic\n"))
+}
+
+func TestStreamPEMFlushResetsBlockState(t *testing.T) {
+	t.Parallel()
+	s := openStream(nil)
+	if got := s.RedactChunk(
+		pemBeginRSA+"\nbody",
+	) + s.Flush(); got != "***\n***\n"+streamPEMOpenTag {
+		t.Fatalf("first output = %q", got)
+	}
+	if got := s.Flush() + s.RedactChunk("public\n") + s.Flush(); got != "public\n" {
+		t.Fatalf("after Flush = %q", got)
+	}
+}
+
+func assertPEMAtSplits(t *testing.T, input, want string) {
+	t.Helper()
+	for cut := range len(input) + 1 {
+		assertPEMParts(t, []string{input[:cut], "", input[cut:]}, want)
+	}
+	assertPEMParts(t, chunksOf(input, 1), want)
+}
+
+func assertPEMNearCuts(t *testing.T, input, want string, offsets ...int) {
+	t.Helper()
+	for _, offset := range offsets {
+		for cut := max(0, offset-2); cut <= min(offset+2, len(input)); cut++ {
+			assertPEMParts(t, []string{input[:cut], input[cut:]}, want)
+		}
+	}
+	assertPEMParts(t, chunksOf(input, 4093), want)
+}
+
+func assertPEMParts(t *testing.T, chunks []string, want string) {
+	t.Helper()
+	if got := streamOutput(openStream(nil), chunks); got != want {
+		t.Fatalf(
+			"%d chunks, first %d bytes: got %q, want %q",
+			len(chunks),
+			len(chunks[0]),
+			clip(got),
+			want,
+		)
+	}
+}
+
+func FuzzStreamPEMChunking(f *testing.F) {
+	f.Add("body", uint16(1))
+	f.Add("\r\n\"[\",\r\n"+pemEndRSA+" suffix", uint16(13))
+	f.Add(pemBeginRSA+"\n"+pemEndRSA+"\n{\"note\":\n\"value\"}", uint16(2))
+	f.Fuzz(func(t *testing.T, body string, width uint16) {
+		if len(body) > 4*1024 {
+			t.Skip()
+		}
+		input := pemBeginRSA + "\r\n" + body + "\r\n" + pemEndRSA + "\r\nafter"
+		want := streamOutput(openStream(nil), []string{input})
+		assertPEMParts(t, chunksOf(input, int(width)%97+1), want)
+	})
+}
