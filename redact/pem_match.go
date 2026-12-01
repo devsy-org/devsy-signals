@@ -7,8 +7,8 @@ import (
 
 // pemLabelMax is the most bytes between the BEGIN or END keyword and the dashes
 // that close the label, whitespace included; the closing dashes are not
-// counted. A BEGIN label past it still opens a block (see pemOverflowLabel). It equals the stream line bound,
-// so a label that fits on a line the stream can hold is always matched. The
+// counted. A BEGIN label past it still opens a block. The bound equals the
+// stream line bound, so a label that fits on a held line is always matched. The
 // matcher keeps the label, so it holds at most this many bytes, plus the same
 // number for the label of an open block, and does O(1) work per byte.
 const (
@@ -35,6 +35,7 @@ const (
 // it, so they reach the same state however the input is cut.
 type pemMatcher struct {
 	end      bool
+	anyEnd   bool
 	want     string
 	phase    pemPhase
 	dashes   int
@@ -155,22 +156,15 @@ func (m *pemMatcher) stepLabel(c byte) bool {
 	return false
 }
 
-// pemOverflowLabel names a BEGIN marker whose label outgrew pemLabelMax. No
-// END label equals it, so the block it opens runs to the end of the input or
-// to the body cap: a key whose label cannot be read is still masked.
-const pemOverflowLabel = "\x00overflow"
-
-// pemAnyLabel makes an END matcher accept the label of any marker.
-const pemAnyLabel = "\x00any"
-
-// overflow settles a BEGIN label that is too long to keep. An END label that
-// is too long is not a marker.
+// overflow clears a BEGIN label that is too long to keep. An empty label
+// cannot match an END, so the block remains open. An oversized END is not a
+// marker.
 func (m *pemMatcher) overflow(c byte) bool {
 	if m.end {
 		m.restart(c)
 		return false
 	}
-	m.label = append(m.label[:0], pemOverflowLabel...)
+	m.label = m.label[:0]
 	m.phase, m.dashes = phDash, 0
 	return true
 }
@@ -198,7 +192,7 @@ func (m *pemMatcher) labelDone() bool {
 
 func (m *pemMatcher) accepts(label []byte) bool {
 	if m.end {
-		return len(label) > 0 && (m.want == pemAnyLabel || string(label) == m.want)
+		return len(label) > 0 && (m.anyEnd || string(label) == m.want)
 	}
 	return pemPrivateLabel(string(label))
 }
@@ -237,7 +231,7 @@ func pemMarkerAt(text string, i int) bool {
 func pemBeginAt(text string, i int) bool { return pemMarkerKindAt(text, i, false) }
 
 func pemMarkerKindAt(text string, i int, isEnd bool) bool {
-	m := pemMatcher{end: isEnd, want: pemAnyLabel, phase: phDash, dashes: pemDashMin}
+	m := pemMatcher{end: isEnd, anyEnd: isEnd, phase: phDash, dashes: pemDashMin}
 	for j := i; j < len(text); j++ {
 		if m.step(text[j]) {
 			return true

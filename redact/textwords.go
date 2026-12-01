@@ -49,16 +49,14 @@ func secretSetEnd(lower string, i int) (int, bool) {
 
 // secretSetFlagSpans finds each --value flag between from and the end of text.
 func secretSetFlagSpans(text string, from int) []matchSpan {
-	const flag = "--value"
 	var spans []matchSpan
 	floor := from
 	for from < len(text) {
-		n := strings.Index(text[from:], flag)
-		if n < 0 {
+		i := nextValueFlag(text, from)
+		if i < 0 {
 			break
 		}
-		i := from + n
-		from = i + len(flag)
+		from = i + len(secretValueFlag)
 		if i > floor && isKeyByte(text[i-1]) {
 			continue
 		}
@@ -72,6 +70,24 @@ func secretSetFlagSpans(text string, from int) []matchSpan {
 		}
 	}
 	return spans
+}
+
+const secretValueFlag = "--value"
+
+func nextValueFlag(text string, from int) int {
+	for from <= len(text)-len(secretValueFlag) {
+		n := strings.IndexByte(text[from:], '-')
+		if n < 0 {
+			break
+		}
+		i := from + n
+		end := i + len(secretValueFlag)
+		if end <= len(text) && strings.EqualFold(text[i:end], secretValueFlag) {
+			return i
+		}
+		from = i + 1
+	}
+	return -1
 }
 
 // valueFlagStart is where the value begins after a --value that ends at p:
@@ -89,6 +105,7 @@ func valueFlagStart(text string, p int) (int, bool) {
 // quotes is masked without the quotes.
 func scanTokenWordValues(text, lower string) []matchSpan {
 	var spans []matchSpan
+	var quotes tokenQuotes
 	consumed := 0
 	for _, i := range sortedHits(lower, []string{tokenWord}) {
 		if i < consumed || !wordStart(text, i) {
@@ -98,36 +115,12 @@ func scanTokenWordValues(text, lower string) []matchSpan {
 		if start == i+len(tokenWord) {
 			continue
 		}
-		from, end := tokenValueBounds(text, start)
-		if tokenValueShape(text[from:end]) {
-			spans = append(spans, matchSpan{from, end})
-			consumed = end
+		if span, ok := quotes.valueAt(text, start); ok {
+			spans = append(spans, span)
+			consumed = span.end
 		}
 	}
 	return spans
-}
-
-// tokenValueBounds returns the value that starts at p: the content of a
-// quoted string that closes on the same line, or a run up to a stop byte.
-func tokenValueBounds(text string, p int) (from, end int) {
-	if p < len(text) && (text[p] == '"' || text[p] == '\'') {
-		return quotedBounds(text, p)
-	}
-	return p, bearerTokenEnd(text, p)
-}
-
-// quotedBounds returns the content between the quote at p and its closing
-// quote, or an empty range when the string does not close on the same line.
-func quotedBounds(text string, p int) (from, end int) {
-	for end = p + 1; end < len(text); end++ {
-		switch text[end] {
-		case text[p]:
-			return p + 1, end
-		case '\r', '\n':
-			return p, p
-		}
-	}
-	return p, p
 }
 
 // tokenValueShape accepts a value of minTokenWordBytes or more that holds a
@@ -137,7 +130,11 @@ func tokenValueShape(value string) bool {
 	if len(value) < minTokenWordBytes || !hasLetter(value) || !hasDigit(value) {
 		return false
 	}
-	return !hasDatePrefix(value) && !isTimestamp(value)
+	return !looksLikeDate(value)
+}
+
+func looksLikeDate(value string) bool {
+	return hasDatePrefix(value) || isTimestamp(value)
 }
 
 func hasLetter(text string) bool {
