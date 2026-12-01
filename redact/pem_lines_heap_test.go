@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The live heap after a long unterminated block is no larger than after a
-// short one: the stream keeps nothing per line past the cap. HeapAlloc is
+// The live heap after many short records that follow a BEGIN line is no larger
+// than after few: the stream keeps nothing per finished record. HeapAlloc is
 // process wide, so the test runs serially.
 //
 //nolint:paralleltest // heap counters are per process
@@ -27,7 +27,7 @@ func TestShortRecordsAfterABeginLineRetainNothingPerLine(t *testing.T) {
 	after := liveHeap()
 	runtime.KeepAlive(stream)
 	if after > before+growthLimit {
-		t.Fatalf("live heap grew %d bytes over %d lines past the cap", after-before, lineCount)
+		t.Fatalf("live heap grew %d bytes over %d short records", after-before, lineCount)
 	}
 }
 

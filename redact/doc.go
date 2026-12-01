@@ -1,5 +1,4 @@
-// Package redact masks credentials in log text, JSON documents and
-// streams.
+// Package redact masks credentials in log text and JSON documents.
 //
 // # Threat model
 //
@@ -112,14 +111,28 @@
 // through END, as one mask; a block with no END line is masked to the end of
 // the text.
 //
+// A member masker masks the value under any credential-word key in
+// JSON-looking text, byte by byte:
+// strings, escapes, nested arrays and objects, and bare values. A key is read
+// with its JSON escapes decoded (\u0070assword is password), by the same
+// decoder that the scan of fragments uses, so a name masks however it is
+// spelled and wherever its value sits. It holds at most 2*384+2 bytes and
+// never a line, and a key is not a candidate when its decoded name is over 64
+// bytes, or its raw form is over 64 bytes without an escape and over
+// 384 with one.
+//
 // # Streams
 //
 // The package has no exported stream API. The chunk stream in stream.go is
-// internal and not reachable from outside the package: it joins the member
-// masker and the record rules, and the order in which two stages read each
-// other's output has left a hole in every arrangement tried. It is exported
-// only when both stages read the original bytes and a record is masked whole
-// wherever either one fires.
+// internal and not reachable from outside the package. It joins the member
+// masker and the record rules, and each order in which one stage reads the
+// other's output has left a hole. It is exported only when both stages read
+// the original bytes and a record is masked whole wherever either one fires.
+//
+// Open until then: a one-line private key block loses its BEGIN line to the
+// member masker; a multi-line private key masks only its BEGIN line; and the
+// 64 KiB record limit is counted after the member masker has shortened or
+// lengthened the record, not on the original bytes.
 //
 // # Budgets
 //
@@ -185,9 +198,7 @@
 // colons, keys and aliases count too. A call that would pass the cap returns
 // "[value withheld: output over 4 MiB sanitize limit]" before the output is
 // built, and the text entry points and the streams write that marker in place
-// of the document, so that limit never erases a record (a chunk stream still masks a record over its
-// own 64 KiB limit whole, counted after its member masker has shortened or
-// lengthened the record). The private key block pass,
+// of the document, so no input erases a record. The private key block pass,
 // the masks of values, keys and numbers and the strings are charged as they are
 // produced. A string is redacted with a mask of 64 bytes or less as it comes
 // and its output is charged; with a longer mask it is redacted first with a

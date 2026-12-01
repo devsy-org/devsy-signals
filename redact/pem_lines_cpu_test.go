@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// A block that never ends costs the same for every line, so CPU time follows
-// the input size.
+// Every short line after a BEGIN line is its own record and costs the same, so
+// CPU time follows the input size.
 //
 //nolint:paralleltest // CPU-time measurement is per process
 func TestShortRecordsAfterABeginLineRunInLinearTime(t *testing.T) {
@@ -23,6 +23,6 @@ func TestShortRecordsAfterABeginLineRunInLinearTime(t *testing.T) {
 		_ = stream.Flush()
 	}
 	requireLinearWork(t, scalingCheck{
-		name: "one-character lines past the cap", small: small, big: big, measure: cpuTimer(t),
+		name: "one-character records after BEGIN", small: small, big: big, measure: cpuTimer(t),
 	}, run)
 }
