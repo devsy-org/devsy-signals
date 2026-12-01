@@ -59,6 +59,10 @@ func (s *jsonScanner) inValueOrArray() bool {
 	return true
 }
 
+func (s *jsonScanner) open() bool {
+	return s.state != scanIdle
+}
+
 func (s *jsonScanner) reset() {
 	*s = jsonScanner{stack: s.stack[:0]}
 }

@@ -64,11 +64,149 @@ func squash(text string) string {
 	return strings.NewReplacer(" ", "", "\t", "", "\r", "", "\n", "").Replace(text)
 }
 
+var lineEndings = map[string]string{"LF": "\n", "CRLF": "\r\n", "CR": "\r"}
+
 const (
 	keepN1   = `"n":1`
 	keepN2   = `"n": 1`
 	keepTail = "public tail"
 )
+
+type memberCase struct {
+	name  string
+	input string
+	keep  []string
+}
+
+var memberLeakCases = []memberCase{
+	{
+		"api_token",
+		`{"api_token":"{{canary:a}}","level":"info"}`,
+		[]string{`"api_token"`, `"level":"info"`},
+	},
+	{
+		"db_password",
+		`{"db_password": "{{canary:a}}", "host": "db"}`,
+		[]string{`"db_password"`, `"host": "db"`},
+	},
+	{"X-Api-Key", `{"X-Api-Key":"{{canary:a}}","ok":true}`, []string{`"X-Api-Key"`, `"ok":true`}},
+	{
+		"session and oauth words in key",
+		`{"x-session-token":"{{canary:a}}","oauth_secret":"{{canary:b}}","n":1}`,
+		[]string{`"x-session-token"`, keepN1},
+	},
+	{
+		"authorization word in prefixed key",
+		`app-1  | {"proxy-authorization":"{{canary:a}}","n":1}`,
+		[]string{`"proxy-authorization"`, keepN1},
+	},
+	{
+		"session word in dict",
+		"{'session_secret': '{{canary:a}}', 'user': 'ann'}",
+		[]string{"'user':'ann'"},
+	},
+	{
+		"session word multi line",
+		"app-1  | {\napp-1  |   \"session_token\": \"{{canary:a}}\",\napp-1  |   \"n\": 1\napp-1  | }\n",
+		[]string{keepN1},
+	},
+	{"camel case", `{"githubToken":"{{canary:a}}","ok":1}`, []string{`"githubToken"`, `"ok":1`}},
+	{
+		"nested",
+		`{"outer":{"inner_secret":"{{canary:a}}","pub":"x"}}`,
+		[]string{`"inner_secret"`, `"pub":"x"`},
+	},
+	{
+		"array of objects",
+		`{"items":[{"id":1,"token":"{{canary:a}}"},{"id":2,"token":"{{canary:b}}"}]}`,
+		[]string{`"id":1`, `"id":2`},
+	},
+	{"bare token", `app | {"pin_secret": {{canary:a}}, "n": 1}`, nil},
+	{
+		"object value",
+		`{"credentials":{"user":"{{canary:a}}","pass":"{{canary:b}}"},"n":1}`,
+		[]string{`"credentials"`, keepN1},
+	},
+	{
+		"array value",
+		`{"tokens":["{{canary:a}}","{{canary:b}}"],"n":1}`,
+		[]string{`"tokens"`, keepN1},
+	},
+	{
+		"escaped quote in value",
+		`app | {"password":"{{canary:a}}\"{{canary:b}}","n":1}`,
+		[]string{keepN1},
+	},
+	{
+		"single quoted dict",
+		"{'db_password': '{{canary:a}}', 'user': 'ann'}",
+		[]string{"'db_password'", "'user': 'ann'"},
+	},
+	{
+		"compose prefix",
+		`app-1  | {"level":"info","password":"{{canary:a}}","user":"ann"}`,
+		[]string{"app-1  | ", `"user":"ann"`},
+	},
+	{"log prefix", `time=1 msg={"secret":"{{canary:a}}"}`, []string{"time=1 msg="}},
+	{"sse prefix", `data: {"cookie":"{{canary:a}}"}`, []string{"data: "}},
+	{
+		"lone indented member",
+		"  \"Authorization\": \"Bearer {{canary:a}}\",\npublic tail",
+		[]string{keepTail},
+	},
+	{
+		"pretty json",
+		"{\n  \"user\": \"ann\",\n  \"Authorization\": \"Bearer {{canary:a}}\",\n  \"n\": 1\n}\npublic tail",
+		[]string{`"user": "ann"`, keepN2, keepTail},
+	},
+	{
+		"authorization in array spanning lines",
+		"{\"headers\": [\n  {\n    \"Authorization\": \"Bearer {{canary:a}}\"\n  }\n],\n\"n\": 1}\n",
+		[]string{`"headers"`, keepN2},
+	},
+	{
+		"compose multi line",
+		"app-1  | {\napp-1  |   \"password\": \"{{canary:a}}\"\napp-1  | }\npublic tail",
+		[]string{keepTail, `"password"`},
+	},
+	{
+		"multi line object value",
+		"{\"auth\": {\n  \"user\": \"{{canary:a}}\",\n  \"pass\": \"{{canary:b}}\"\n},\n\"n\": 1}\n",
+		[]string{`"auth"`, keepN2},
+	},
+	{
+		"unbalanced quote in prose",
+		"it's \"quoted and then {\"password\":\"{{canary:a}}\"} done",
+		[]string{" done"},
+	},
+	{"quote at end of prose", "she said \" and {'api_key': '{{canary:a}}'} end", []string{" end"}},
+}
+
+func checkMemberCase(t *testing.T, test memberCase, ending string) {
+	t.Helper()
+	input := expandCanaries(t, strings.ReplaceAll(test.input, "\n", ending))
+	got := streamRuns(t, func() *chunkStream { return openStream(New(Options{})) }, input)
+	if strings.Contains(got, "cnry-") {
+		t.Fatalf("credential survived: %q", got)
+	}
+	for _, keep := range test.keep {
+		if !strings.Contains(squash(got), squash(keep)) {
+			t.Fatalf("lost %q: %q", keep, got)
+		}
+	}
+}
+
+func TestMemberMaskerMasksCredentialValues(t *testing.T) {
+	t.Parallel()
+	for _, test := range memberLeakCases {
+		for endingName, ending := range lineEndings {
+			t.Run(test.name+"/"+endingName, func(t *testing.T) {
+				t.Parallel()
+				checkMemberCase(t, test, ending)
+			})
+		}
+	}
+}
 
 func TestMemberMaskerLeavesOrdinaryTextAlone(t *testing.T) {
 	t.Parallel()

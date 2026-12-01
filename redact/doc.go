@@ -133,6 +133,12 @@
 // other's output has left a hole. It is exported only when both stages read
 // the original bytes and a record is masked whole wherever either one fires.
 //
+// A record is a line or a bracket-led JSON value that may span lines. The
+// stream masks records over 64 KiB, records nested deeper than 128 levels,
+// and malformed JSON records that break inside a value or array. A masked
+// malformed record runs through the end of the line where it breaks. A stray
+// "[" or "{" that never forms a record stays plain text.
+//
 // Open until then: a one-line private key block loses its BEGIN line to the
 // member masker; a multi-line private key masks only its BEGIN line; and the
 // 64 KiB record limit is counted after the member masker has shortened or

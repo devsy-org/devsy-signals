@@ -11,8 +11,9 @@ const streamLineLimit = 64 * 1024
 
 // chunkStream redacts text that arrives in chunks of any size and gives the
 // same output however the input is split. It is internal: nothing exported
-// reaches it. A record is a line, held up to 64 KiB, and a longer one is
-// masked whole. It writes the default mask only and takes built-in rules only.
+// reaches it. A record is a line or a bracket-led JSON value, held up to
+// 64 KiB, and a longer one is masked whole. It writes the default mask only
+// and takes built-in rules only.
 //
 // The member masker reads the input first, and the record rules read what it
 // wrote. That order keeps a record rule from hiding a key or the opening
@@ -37,6 +38,7 @@ type chunkStream struct {
 	// moved counts the records that compaction copied, for the cost test.
 	moved       int
 	secrets     []byteSpan
+	tracker     recordTracker
 	recordStart int64
 	members     memberMasker
 }
@@ -45,6 +47,7 @@ type streamRecord struct {
 	data       []byte
 	start, end int64
 	delimiter  byte
+	bad        bool
 }
 
 type byteSpan struct {
@@ -152,8 +155,12 @@ func (s *chunkStream) maskMembers(text string) string {
 func (s *chunkStream) ingest(text string, delimiter byte) {
 	s.buffer(text)
 	s.scan(text)
+	for i := range len(text) {
+		s.tracker.feed(text[i])
+	}
 	if delimiter != 0 {
 		s.scanDelimiter(delimiter)
+		s.tracker.feed(delimiter)
 		s.finishLine(delimiter)
 	}
 }
@@ -224,13 +231,25 @@ func appendSpan(spans []byteSpan, span byteSpan) []byteSpan {
 
 func (s *chunkStream) finishLine(delimiter byte) {
 	s.lineStart = s.offset
+	if delimiter != 0 && s.tracker.open() {
+		s.continueRecord(delimiter)
+		return
+	}
 	s.closeRecord(delimiter)
+}
+
+func (s *chunkStream) continueRecord(delimiter byte) {
+	if s.offset-s.recordStart <= streamLineLimit {
+		s.line = append(s.line, delimiter)
+		return
+	}
+	s.line = nil
 }
 
 func (s *chunkStream) closeRecord(delimiter byte) {
 	record := streamRecord{
 		data: s.line, start: s.recordStart, end: s.offset,
-		delimiter: delimiter,
+		delimiter: delimiter, bad: s.tracker.finish(),
 	}
 	s.records = append(s.records, record)
 	s.line = nil
@@ -284,7 +303,7 @@ func (s *chunkStream) recordText(record streamRecord) string {
 	switch {
 	case record.contentLength() == 0:
 		return ""
-	case record.contentLength() > streamLineLimit:
+	case record.contentLength() > streamLineLimit, record.bad:
 		return s.base.jsonMask()
 	case len(s.secrets) > 0 && s.secrets[0].start < record.end:
 		return s.base.jsonMask()
