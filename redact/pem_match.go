@@ -333,9 +333,13 @@ func (r *pemRoll) feed(piece string) {
 			}
 			i += next
 		}
-		if r.m.step(piece[i]) {
-			r.advance()
-		}
+		r.writeByte(piece[i])
+	}
+}
+
+func (r *pemRoll) writeByte(c byte) {
+	if r.m.step(c) {
+		r.advance()
 	}
 }
 

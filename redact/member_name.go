@@ -29,23 +29,28 @@ func decodeMemberName(raw string) string {
 // decodeEscape writes the character that the escape at the start of rest
 // stands for and returns how many bytes of rest it used.
 func decodeEscape(out *strings.Builder, rest string) int {
-	switch rest[0] {
-	case 'b':
-		out.WriteByte('\b')
-	case 'f':
-		out.WriteByte('\f')
-	case 'n':
-		out.WriteByte('\n')
-	case 'r':
-		out.WriteByte('\r')
-	case 't':
-		out.WriteByte('\t')
-	case 'u':
+	if rest[0] == 'u' {
 		return decodeUnicodeEscape(out, rest)
-	default:
-		out.WriteByte(rest[0])
 	}
+	out.WriteByte(simpleEscapeByte(rest[0]))
 	return 1
+}
+
+func simpleEscapeByte(c byte) byte {
+	switch c {
+	case 'b':
+		return '\b'
+	case 'f':
+		return '\f'
+	case 'n':
+		return '\n'
+	case 'r':
+		return '\r'
+	case 't':
+		return '\t'
+	default:
+		return c
+	}
 }
 
 // decodeUnicodeEscape handles the text after the backslash of a \u escape.

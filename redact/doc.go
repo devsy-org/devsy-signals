@@ -142,10 +142,12 @@
 // stream masks the whole group.
 //
 // A private key BEGIN that has not been closed on its line starts a block,
-// even in a complete JSON string. The stream masks each body line, including
-// blank lines, through a matching END. An overlong line still participates:
-// the matcher keeps the current and open labels, up to 64 KiB each, instead
-// of the line. Brackets inside the body do not extend a JSON record.
+// even when escaped in a complete JSON line. The stream masks each body
+// line, including blank lines, through a matching END. An overlong line
+// still participates: the matchers keep only their current and open labels,
+// up to 64 KiB per label, instead of the line. Brackets inside the body do
+// not extend a JSON record. If decoding or masking the whole END line
+// makes the boundary of a safe suffix uncertain, the stream masks the line.
 //
 // Without an END, the stream masks through the first body line that brings
 // the total to at least 64 KiB, line endings included. It then writes a

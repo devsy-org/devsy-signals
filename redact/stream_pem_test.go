@@ -88,6 +88,45 @@ func TestStreamPEMSeparatesBodyFromJSONRecords(t *testing.T) {
 		"***\n***\n***\n{\"note\":\n\"safe\"}\n")
 }
 
+func TestStreamPEMEndCannotExposeHeaderValue(t *testing.T) {
+	t.Parallel()
+	const canary = "synthetic-header-value"
+	end := "Authorization: Bearer " + pemEndRSA + " " + canary
+	if strings.Contains((*Redactor)(nil).Redact(end), canary) {
+		t.Fatal("one-shot redaction did not mask the fixture")
+	}
+	assertPEMAtSplits(t, pemBeginRSA+"\nbody\n"+end+"\npublic\n", "***\n***\n***\npublic\n")
+	assertPEMAtSplits(t, pemBeginRSA+"\nbody\n"+pemEndRSA+" password="+canary+" public\n",
+		"***\n***\n*** password=*** public\n")
+}
+
+func TestStreamPEMDecodesJSONMarkers(t *testing.T) {
+	t.Parallel()
+	const begin = `{"note":"\u002d\u002d\u002d\u002d\u0042EGIN RSA PRIVATE KEY-----"}`
+	const end = `{"note":"-----\u0045ND RSA PRIVATE KEY-----"}`
+	assertPEMAtSplits(t, begin+"\nbody\n"+pemEndRSA+"\npublic\n",
+		"{\"note\":\"***\"}\n***\n***\npublic\n")
+	assertPEMAtSplits(t, pemBeginRSA+"\nbody\n"+end+"\npublic\n",
+		"***\n***\n***\npublic\n")
+}
+
+func TestStreamPEMDecodesLongJSONMarkers(t *testing.T) {
+	t.Parallel()
+	prefix := `{"padding":"` + strings.Repeat("x", 64*1024) + `","note":"`
+	begin := prefix + `-----\u0042EGIN F\u00d6O PRIVATE KEY-----"}`
+	end := prefix + `-----\u0045ND FÖO PRIVATE KEY-----"}`
+	input := begin + "\nbody\n" + end + "\npublic\n"
+	assertPEMNearCuts(t, input, "***\n***\n***\npublic\n",
+		len(prefix)+5, len(begin)+len("\nbody\n")+len(prefix)+5)
+}
+
+func TestStreamPEMMalformedJSONDoesNotCloseBlock(t *testing.T) {
+	t.Parallel()
+	const notEnd = `{"note":"-----\u0045ND RSA PRIVATE KEY-----",`
+	input := pemBeginRSA + "\n" + notEnd + "\nbody\n" + pemEndRSA + "\npublic\n"
+	assertPEMAtSplits(t, input, "***\n***\n***\n***\npublic\n")
+}
+
 func TestStreamPEMUsesBoundedLabelAcrossLongLines(t *testing.T) {
 	t.Parallel()
 	label := strings.Repeat("W", 64*1024-len(" PRIVATE KEY")) + " PRIVATE KEY"

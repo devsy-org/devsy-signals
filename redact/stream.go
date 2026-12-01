@@ -46,7 +46,7 @@ type chunkStream struct {
 	heldCRLF    bool
 	members     memberMasker
 	pem         pemStreamState
-	pemRoll     *pemRoll
+	pemRoll     *pemLongLine
 }
 
 type streamRecord struct {
@@ -194,7 +194,7 @@ func (s *chunkStream) buffer(text string) {
 	case s.pemRoll != nil:
 		s.pemRoll.feed(text)
 	case int64(len(text)) > streamLineLimit-(s.offset-s.lineStart):
-		s.pemRoll = s.pem.roll()
+		s.pemRoll = s.pem.rollLongLine()
 		s.pemRoll.feed(string(s.line))
 		s.pemRoll.feed(text)
 		s.line = nil
@@ -405,9 +405,7 @@ func (s *chunkStream) pemRecordText(record streamRecord) string {
 	case pemBodyLine:
 		return s.base.Mask()
 	case pemEndLineRole:
-		record.data = record.data[record.pem.end:]
-		record.start += int64(record.pem.end)
-		return s.base.Mask() + s.recordText(record)
+		return s.pemEndText(record)
 	case pemLFTail:
 		return ""
 	case pemBeginLineRole:
@@ -417,6 +415,19 @@ func (s *chunkStream) pemRecordText(record streamRecord) string {
 	case pemOrdinary:
 	}
 	return s.recordText(record)
+}
+
+func (s *chunkStream) pemEndText(record streamRecord) string {
+	text := string(record.data)
+	record.data = record.data[record.pem.end:]
+	record.start += int64(record.pem.end)
+	tail := s.recordText(record)
+	mask := s.base.Mask()
+	// Dropping the prefix can hide an ordinary rule that would mask the tail.
+	if !strings.HasSuffix(s.base.Redact(text), tail) && s.lineNeedsMask(text, s.base.jsonMask()) {
+		return mask
+	}
+	return mask + tail
 }
 
 func (s *chunkStream) recordText(record streamRecord) string {

@@ -49,11 +49,37 @@ func (p *pemStreamState) takeCapMarker() bool {
 	return pending
 }
 
-func (p *pemStreamState) roll() *pemRoll {
-	return &pemRoll{open: p.open, label: p.label, m: newPEMMatcher(p.open, p.label)}
+type pemLongLine struct {
+	raw  pemRoll
+	json pemJSONRoll
 }
 
-func (p *pemStreamState) finish(line []byte, length int64, delimiter byte, roll *pemRoll) pemLine {
+func (l *pemLongLine) feed(piece string) {
+	l.raw.feed(piece)
+	l.json.feed(piece)
+}
+
+func (l *pemLongLine) result() *pemRoll {
+	if l.json.changesBlock(l.raw) {
+		return &l.json.roll
+	}
+	return &l.raw
+}
+
+func (p *pemStreamState) roll() pemRoll {
+	return pemRoll{open: p.open, label: p.label, m: newPEMMatcher(p.open, p.label)}
+}
+
+func (p *pemStreamState) rollLongLine() *pemLongLine {
+	return &pemLongLine{raw: p.roll(), json: pemJSONRoll{roll: p.roll()}}
+}
+
+func (p *pemStreamState) finish(
+	line []byte,
+	length int64,
+	delimiter byte,
+	long *pemLongLine,
+) pemLine {
 	tail := p.lastCR && length == 1 && delimiter == '\n'
 	p.lastCR, p.lineEnded = delimiter == '\r', delimiter != 0
 	if p.open && tail {
@@ -66,8 +92,8 @@ func (p *pemStreamState) finish(line []byte, length int64, delimiter byte, roll 
 	if p.open {
 		p.body += length
 	}
-	if roll != nil {
-		return p.finishLong(roll)
+	if long != nil {
+		return p.finishLong(long.result())
 	}
 	return p.finishShort(line)
 }
@@ -87,6 +113,23 @@ func (p *pemStreamState) finishLong(roll *pemRoll) pemLine {
 }
 
 func (p *pemStreamState) finishShort(line []byte) pemLine {
+	if bytes.IndexByte(line, '\\') < 0 {
+		return p.finishRaw(line)
+	}
+	prior := *p
+	pem := p.finishRaw(line)
+	decoded := pemJSONRoll{roll: prior.roll()}
+	decoded.feed(string(line))
+	raw := pemRoll{open: p.open, label: p.label, closed: pem.role == pemEndLineRole}
+	if decoded.changesBlock(raw) {
+		*p = prior
+		// The decoded END offset does not index the source bytes.
+		return p.finishLong(&decoded.roll)
+	}
+	return pem
+}
+
+func (p *pemStreamState) finishRaw(line []byte) pemLine {
 	if !bytes.Contains(line, []byte("----")) {
 		if p.open {
 			return pemLine{role: pemBodyLine}
