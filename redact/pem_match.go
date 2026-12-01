@@ -320,6 +320,8 @@ func pemOpenIn(text string) (string, bool) {
 type pemRoll struct {
 	m      pemMatcher
 	label  string
+	offset int
+	end    int
 	open   bool
 	closed bool
 }
@@ -329,15 +331,18 @@ func (r *pemRoll) feed(piece string) {
 		if r.m.phase == phDash && r.m.dashes == 0 {
 			next := strings.IndexByte(piece[i:], '-')
 			if next < 0 {
+				r.offset += len(piece) - i
 				return
 			}
 			i += next
+			r.offset += next
 		}
 		r.writeByte(piece[i])
 	}
 }
 
 func (r *pemRoll) writeByte(c byte) {
+	r.offset++
 	if r.m.step(c) {
 		r.advance()
 	}
@@ -345,6 +350,9 @@ func (r *pemRoll) writeByte(c byte) {
 
 func (r *pemRoll) advance() {
 	if r.open {
+		if !r.closed {
+			r.end = r.offset
+		}
 		r.open, r.closed, r.label = false, true, ""
 	} else {
 		r.open, r.label = true, string(r.m.label)

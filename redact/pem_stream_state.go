@@ -56,7 +56,7 @@ type pemLongLine struct {
 
 func (l *pemLongLine) feed(piece string) {
 	l.raw.feed(piece)
-	l.json.feed(piece)
+	l.json.feed(piece, l.raw.end)
 }
 
 func (l *pemLongLine) result() *pemRoll {
@@ -119,7 +119,7 @@ func (p *pemStreamState) finishShort(line []byte) pemLine {
 	prior := *p
 	pem := p.finishRaw(line)
 	decoded := newPEMJSONRoll(prior.roll())
-	decoded.feed(string(line))
+	decoded.feed(string(line), pem.end)
 	raw := pemRoll{open: p.open, label: p.label, closed: pem.role == pemEndLineRole}
 	if roll := decoded.preferred(raw); roll != nil {
 		*p = prior

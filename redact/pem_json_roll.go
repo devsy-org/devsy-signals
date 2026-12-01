@@ -24,6 +24,9 @@ type pemJSONRoll struct {
 	roll    pemRoll
 	unit    rune
 	high    rune
+	offset  int
+	rawEnd  int
+	opened  int
 	escaped bool
 	wasOpen bool
 }
@@ -32,8 +35,10 @@ func newPEMJSONRoll(roll pemRoll) pemJSONRoll {
 	return pemJSONRoll{roll: roll, wasOpen: roll.open}
 }
 
-func (j *pemJSONRoll) feed(text string) {
+func (j *pemJSONRoll) feed(text string, rawEnd int) {
+	j.rawEnd = rawEnd
 	for i := range len(text) {
+		j.offset++
 		j.step(text[i])
 		if j.phase == pemJSONRejected {
 			return
@@ -93,7 +98,7 @@ func (j *pemJSONRoll) reject() {
 	case j.scanner.tooDeep:
 		j.phase = pemJSONDeep
 		j.scanner.reset()
-		if j.wasOpen && !j.roll.closed {
+		if j.wasOpen && !j.afterRawEnd(j.opened) {
 			j.roll = pemRoll{}
 		}
 	default:
@@ -135,7 +140,7 @@ func (j *pemJSONRoll) readString(c byte, escape bool, hex uint8) {
 		}
 	case c != '\\':
 		j.flushHigh()
-		j.roll.writeByte(c)
+		j.writeByte(c)
 	}
 }
 
@@ -155,8 +160,23 @@ func (j *pemJSONRoll) writeRune(r rune) {
 func (j *pemJSONRoll) writeRuneBytes(r rune) {
 	var b [utf8.UTFMax]byte
 	for _, c := range utf8.AppendRune(b[:0], r) {
-		j.roll.writeByte(c)
+		j.writeByte(c)
 	}
+}
+
+func (j *pemJSONRoll) writeByte(c byte) {
+	if j.phase == pemJSONDeep && j.wasOpen && !j.afterRawEnd(j.offset) {
+		return
+	}
+	wasOpen := j.roll.open
+	j.roll.writeByte(c)
+	if !wasOpen && j.roll.open {
+		j.opened = j.offset
+	}
+}
+
+func (j *pemJSONRoll) afterRawEnd(offset int) bool {
+	return j.rawEnd > 0 && offset > j.rawEnd
 }
 
 func (j *pemJSONRoll) flushHigh() {
@@ -171,16 +191,27 @@ func (j *pemJSONRoll) preferred(raw pemRoll) *pemRoll {
 	if !j.escaped {
 		return nil
 	}
-	if j.phase == pemJSONDeep && j.roll.open && !raw.open {
-		j.roll.closed = raw.closed
-		return &j.roll
+	if j.phase == pemJSONDeep {
+		return j.preferDeep(raw)
 	}
-	if j.phase == pemJSONDone && j.differs(raw) {
+	if j.phase == pemJSONDone && j.needsDecodedRecord(raw) {
 		return &j.roll
 	}
 	return nil
 }
 
-func (j *pemJSONRoll) differs(raw pemRoll) bool {
-	return j.roll.closed != raw.closed || j.roll.open != raw.open || j.roll.label != raw.label
+func (j *pemJSONRoll) preferDeep(raw pemRoll) *pemRoll {
+	if !j.roll.open || (j.wasOpen && !raw.closed) {
+		return nil
+	}
+	if raw.open && j.roll.label != raw.label {
+		j.roll.label = ""
+	}
+	j.roll.closed = raw.closed
+	return &j.roll
+}
+
+func (j *pemJSONRoll) needsDecodedRecord(raw pemRoll) bool {
+	// Equal states do not show that the END offset is the same in the source.
+	return j.roll.closed || raw.closed || j.roll.open != raw.open || j.roll.label != raw.label
 }

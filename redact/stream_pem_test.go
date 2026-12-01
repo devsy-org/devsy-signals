@@ -184,6 +184,48 @@ func TestStreamPEMMixedJSONTransitions(t *testing.T) {
 	)
 }
 
+func TestStreamPEMDoesNotUseAnEarlierRawENDOffset(t *testing.T) {
+	t.Parallel()
+	const begin = `-----BEGIN \u0041 PRIVATE KEY-----`
+	const end = `{"note":"-----END \u0041 PRIVATE KEY----- synthetic-body -----END \\u0041 PRIVATE KEY-----"}`
+	assertPEMAtSplits(t, begin+"\n"+end+"\npublic\n", "***\n***\npublic\n")
+}
+
+func TestStreamPEMDeepConflictingOpenersFailClosed(t *testing.T) {
+	t.Parallel()
+	const markers = `"-----\u0042EGIN RSA PRIVATE KEY-----","-----BEGIN EC PRIVATE KEY-----"`
+	input := deepPEMLine(
+		markers,
+	) + "\n-----END EC PRIVATE KEY-----\nsynthetic-body\n" + pemEndRSA + "\n"
+	assertPEMAtSplits(t, input, "***\n***\n***\n***\n"+streamPEMOpenTag+"\n")
+}
+
+func TestStreamPEMDeepOpenerMustFollowEND(t *testing.T) {
+	t.Parallel()
+	const begin = `"-----\u0042EGIN EC PRIVATE KEY-----"`
+	end := `"` + pemEndRSA + `"`
+	input := pemBeginRSA + "\n" + deepPEMLine(begin+","+end) + "\npublic\n"
+	assertPEMAtSplits(t, input, "***\n***\npublic\n")
+	input = pemBeginRSA + "\n" + deepPEMLine(end+","+begin) + "\nsynthetic-body\n" +
+		"-----END EC PRIVATE KEY-----\npublic\n"
+	assertPEMAtSplits(t, input, "***\n***\n***\n***\npublic\n")
+}
+
+func TestStreamPEMDeepOpenerFollowsLongRawEND(t *testing.T) {
+	t.Parallel()
+	prefix := `"` + strings.Repeat("x", 64*1024) + `","` + pemEndRSA + `",`
+	const begin = `"-----\u0042EGIN EC PRIVATE KEY-----"`
+	line := deepPEMLine(prefix + begin)
+	head := pemBeginRSA + "\n" + line + "\n"
+	input := head + "synthetic-body\n-----END EC PRIVATE KEY-----\npublic\n"
+	assertPEMNearCuts(t, input, "***\n***\n***\n***\npublic\n", len(head)-len(begin)-129)
+}
+
+func deepPEMLine(content string) string {
+	const depth = 129
+	return strings.Repeat("[", depth) + content + strings.Repeat("]", depth)
+}
+
 func TestStreamPEMUsesBoundedLabelAcrossLongLines(t *testing.T) {
 	t.Parallel()
 	label := strings.Repeat("W", 64*1024-len(" PRIVATE KEY")) + " PRIVATE KEY"
