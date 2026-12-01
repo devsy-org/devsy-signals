@@ -147,7 +147,10 @@
 // guarantee is that the output does not depend on how the input is split into
 // chunks.
 //
-// A member masker runs on the stream output, after the record rules. It masks
+// A member masker runs first, on the input bytes, and the record rules read
+// what it wrote. A record rule that replaced a key or the opening bracket of a
+// value would otherwise hide the member from it, and the lines under it would
+// pass. It masks
 // the value under any credential-word key in JSON-looking text, byte by byte:
 // strings, escapes, nested arrays and objects, and bare values. A key is read
 // with its JSON escapes decoded (\u0070assword is password), by the same

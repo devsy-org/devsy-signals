@@ -65,11 +65,10 @@ func openStream(redactor *Redactor) *Stream {
 	return &Stream{base: redactor.streamSafe()}
 }
 
-// streamSafe returns a redactor that writes the default mask. The member stage
-// reads what the record rules wrote, and a configured mask can change how it
-// reads the bytes around it: with the mask "pass" and a registered value
-// "zzz", the text zzzword becomes password and the stage then treats it as a
-// key. A custom mask for a Stream is left for a later change.
+// streamSafe returns a redactor that writes the default mask. The record rules
+// read what the member stage wrote, and a configured mask can change how they
+// read the bytes around it: with the mask "pass", the text pass followed by
+// word becomes password. A custom mask for a Stream is left for a later change.
 func (r *Redactor) streamSafe() *Redactor {
 	safe := *r
 	safe.mask = defaultMask
@@ -85,18 +84,8 @@ func (s *Stream) RedactChunk(chunk string) string {
 	s.ensureBase()
 
 	var output strings.Builder
-	for chunk != "" {
-		i := strings.IndexAny(chunk, "\r\n")
-		if i < 0 {
-			s.ingest(chunk, 0)
-			break
-		}
-		s.ingest(chunk[:i], chunk[i])
-		chunk = chunk[i+1:]
-		s.drain(&output, s.safeOffset())
-	}
-	s.drain(&output, s.safeOffset())
-	return s.maskMembers(output.String())
+	s.feed(s.maskMembers(chunk), &output)
+	return output.String()
 }
 
 func (s *Stream) Flush() string {
@@ -108,6 +97,7 @@ func (s *Stream) Flush() string {
 	s.ensureBase()
 
 	var output strings.Builder
+	s.feed(s.members.flush(), &output)
 	if s.offset > s.recordStart {
 		s.finishLine(0)
 	}
@@ -115,7 +105,21 @@ func (s *Stream) Flush() string {
 	s.search = matchScan{}
 	s.offset, s.lineStart, s.recordStart = 0, 0, 0
 	s.secrets = nil
-	return s.maskMembers(output.String()) + s.members.flush()
+	return output.String()
+}
+
+func (s *Stream) feed(chunk string, output *strings.Builder) {
+	for chunk != "" {
+		i := strings.IndexAny(chunk, "\r\n")
+		if i < 0 {
+			s.ingest(chunk, 0)
+			break
+		}
+		s.ingest(chunk[:i], chunk[i])
+		chunk = chunk[i+1:]
+		s.drain(output, s.safeOffset())
+	}
+	s.drain(output, s.safeOffset())
 }
 
 // ensureBase makes a zero Stream fail closed under the default rules.
@@ -125,7 +129,9 @@ func (s *Stream) ensureBase() {
 	}
 }
 
-// maskMembers runs after the record rules so it never changes what they see.
+// maskMembers runs before the record rules, on the bytes as they came in: a
+// record rule that replaced a key or the opening bracket of a value would
+// otherwise hide the member, and the lines under it would pass.
 func (s *Stream) maskMembers(text string) string {
 	s.members.mask = s.base.jsonMask()
 	return s.members.write(text)

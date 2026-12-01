@@ -89,7 +89,7 @@ func TestMemberMaskerKeepsKeyTextAndMasksValueOnly(t *testing.T) {
 	t.Parallel()
 	got := streamRuns(t, func() *Stream { return openStream(New(Options{})) },
 		`app-1  | {"user": "ann", "Api-Token" : "x", "n": 1}`+"\n")
-	if want := `app-1  | {"Api-Token":"***","n":1,"user":"ann"}` + "\n"; got != want {
+	if want := `app-1  | {"user": "ann", "Api-Token" : "***", "n": 1}` + "\n"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
@@ -107,8 +107,8 @@ func TestMemberMaskerUsesTheDefaultMaskInAStream(t *testing.T) {
 	r := New(Options{Mask: "a-b"})
 	got := streamRuns(t, func() *Stream { return openStream(r) },
 		"app | {'token': 'x', \"n\": 1}\n")
-	if !strings.Contains(got, `"token": "***"`) && !strings.Contains(got, `'token': "***"`) {
-		t.Fatalf("the stream did not write the default mask: %q", got)
+	if want := "app | {'token': ***, \"n\": 1}\n"; got != want {
+		t.Fatalf("the stream did not write the default mask: got %q, want %q", got, want)
 	}
 }
 
