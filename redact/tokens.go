@@ -16,11 +16,15 @@ const (
 
 type matchSpan struct{ start, end int }
 
-// TokenMatch is the byte range text[Start:End] of one token shape.
+// TokenMatch marks the byte range of a token shape in the original text.
+// Use the offsets to mask or count matches. Do not log or store the matched
+// text, or the original text alongside the offsets.
 type TokenMatch struct{ Start, End int }
 
 // FindTokens returns the token shapes in text, in order and without overlap, as
 // the byte ranges Redact masks for them. It returns nil when there are none.
+// An empty result does not certify that the text is safe to log. Use Redact
+// to mask secrets rather than using FindTokens as a safety check.
 //
 // The shapes are: ghp_, gho_, ghs_ or ghu_ followed by 36 to 255 letters and
 // digits; github_pat_ followed by 22 to 255 letters, digits and underscores;

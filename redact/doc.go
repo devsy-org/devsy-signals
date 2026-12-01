@@ -39,22 +39,22 @@
 // match. The other words match anywhere in the name, so ssh_keygen and
 // sshKeyPath are masked with ssh_key_data and SSH_KEY_PASSPHRASE, which must be.
 //
-// An environment variable name is also a credential when any segment of it,
-// split on characters that are not letters or digits, equals AUTH: GITHUB_AUTH,
-// AUTH_USER and DISABLE_AUTH. AUTHOR and OAUTHLIB are not. This applies to
-// environment names only.
+// Environment names also match when a segment equals AUTH, ignoring case.
+// Segments split on non-ASCII-alphanumeric characters, not at camelCase
+// boundaries. GITHUB_AUTH and AUTH_USER match. GitHubAuth and AUTHOR do not.
 //
-// Environment variables whose names contain a table word or equal AUTH
-// register their value from 4 bytes. Values in Options.Values register from 1
-// byte; a multi-line value is one value. A value that is a switch, true, false,
-// yes, no, on, off, 0 or 1 in any case and whole, is not registered from an
-// environment variable, so NATIVE_CREDENTIAL_TESTS=true does not mask true; a
-// real secret equal to one of those words is not masked either. Options.Values
-// are the caller's secrets and are not filtered. A
-// name that matches only through the AUTH segment rule (DISABLE_AUTH=true,
-// AUTH_MODE=none) registers from 8 bytes like any other variable, so a flag or
-// a port is not masked. An earlier version registered every value from 1 byte; the
-// longer minimums are deliberate.
+// Names that match the credential table register values of at least 4 bytes.
+// Names that match only the AUTH segment rule register values of at least 8
+// bytes. FromEntries also registers ordinary variables of at least 8 bytes.
+// Whole true and false values are skipped, ignoring case. The other on/off
+// switches are shorter than either minimum. Options.Values registers from 1
+// byte and does not filter switches.
+//
+// Environment values are registered as supplied. Surrounding quotes and
+// trailing carriage returns are not trimmed. A multi-line value registers
+// as one value, without registering the individual lines. Registered
+// values match as substrings, so a short number or common word from a
+// credential variable can mask parts of unrelated text.
 //
 // # Free text without a key
 //
@@ -65,14 +65,17 @@
 //     which are listed under "flags" in the table. --pass=value and
 //     --pwd=value are masked too. A lone -p is not a flag word. As a key or a variable name those two are
 //     ordinary (PWD is the working directory).
-//   - "secret set" on a line masks the value after --value, as "--value V" or
-//     "--value=V", on that line. A --value anywhere else is left alone. The
-//     positional form "secret set NAME V" is left alone, as it
-//     also matches prose.
+//   - The "secret set" rule masks the value of a --value flag that follows
+//     the command words on the same line, as "--value V" or "--value=V".
+//     The command words and flag ignore ASCII case. This rule ignores other
+//     --value flags and the positional form "secret set NAME V", which also
+//     matches prose. Other rules can still mask those values.
 //   - The word token, in any case, masks the next value when it is 8 bytes or
 //     more and holds both a letter and a digit. A value in single or double
-//     quotes on one line is masked without its quotes, by the same test on the
-//     content. A date or time stamp (four digits and a dash or slash at the
+//     quotes is checked without its quotes. An escaped quote does not end the
+//     value. An unescaped closing quote, a line break, or an incomplete escape
+//     ends it.
+//     A date or time stamp (four digits and a dash or slash at the
 //     start, or an RFC 3339 time) is not masked. Short, digit-only or
 //     letter-only text such as "token provider", "token 12345678" and "token
 //     2024-11-25T10:00:00Z" stays readable.
@@ -94,16 +97,17 @@
 // matched anywhere in a line, not only at its start, as the text scanner
 // matches every other shape: text before BEGIN on its line is kept, and text
 // after END on its line is kept. A marker is four or more dashes, optional
-// spaces or tabs, BEGIN or END in any case, spaces or tabs, a label, optional
-// spaces or tabs and four or more dashes. A BEGIN label opens a block when it
-// holds the words PRIVATE KEY, in any number of words of any length (RSA
-// PRIVATE KEY, SSH2 ENCRYPTED PRIVATE KEY, PGP PRIVATE KEY BLOCK, FOO PRIVATE
-// KEY and so on). Labels are compared with ASCII case ignored and each run of
-// spaces or tabs counted as one space. A label may not cross a line break and
-// is at most 64 KiB. The block ends at the first END line whose label is the same label as
-// that of its BEGIN line. An END line with another label is
-// body and is masked. A BEGIN line inside a block is body too; it does not
-// restart the block, so an inner pair of lines is masked with the rest.
+// whitespace, BEGIN or END in any case, whitespace, a label and four or more
+// dashes. Whitespace here means space, tab, vertical tab and form feed.
+// Label comparison ignores ASCII case and treats runs of whitespace as one
+// space. A label may not cross a line break.
+// A BEGIN marker normally needs the words PRIVATE KEY in the label, as in
+// RSA PRIVATE KEY, SSH2 ENCRYPTED PRIVATE KEY or PGP PRIVATE KEY BLOCK.
+// When a BEGIN candidate exceeds the 64 KiB label limit, it opens a block
+// even without those words or closing dashes. No END label closes that block.
+// Otherwise the first END with the same label closes the block, even
+// if the block contains a nested BEGIN with that label. An END with another
+// label is body and is masked. A nested BEGIN does not restart the block.
 // Everything between the two lines is body, including the armor headers
 // (Version:, Comment:), the blank line and the = checksum line of a PGP block.
 // PGP PUBLIC KEY BLOCK, PGP SIGNATURE, PGP MESSAGE, any other armor, public
@@ -325,11 +329,23 @@
 // These inputs are not masked or not matched today. Each entry names the input and
 // the entry points it affects; remove an entry when its follow-up lands.
 //
-//   - Registered values. A registered value is matched as itself, quoted,
-//     JSON-escaped and as base64 once, but not as HTML-escaped text
-//     (`hunter2&amp;&lt;x` for `hunter2&<x`), not as a plain-text JSON escape
-//     other than Go's own `\u0026` and `\u003c` (`\u0068unter2`), not as a decimal
-//     byte list (`104,117,110`) and not as base64 of base64.
+//   - Registered values. Raw text matching covers literals, escaped forms
+//     produced by Go string quoting and JSON encoding, and percent forms
+//     from url.QueryEscape, url.PathEscape and JavaScript encodeURIComponent.
+//     Percent escape hex digits may be mixed case. Other percent-escaping
+//     schemes are not covered.
+//     Base64 matching covers both alphabets, with and without padding, and the
+//     stable characters at each of the three byte alignments. Derived percent
+//     and base64 patterns shorter than 4 bytes are skipped, so short values
+//     may not match at every alignment. Raw text matching does not cover
+//     arbitrary Unicode escapes, HTML escaping, decimal byte lists or
+//     repeated base64 encoding.
+//   - Unquoted keys. The rule that extends a mask past an early closing
+//     quote in a member value requires a quoted key.
+//   - Token shapes. Except for key blocks, a shape needs an ASCII word
+//     boundary. A letter, digit or underscore attached before it prevents
+//     a shape match, although registered-value matching can still mask it.
+//     The JWT shape does not include padding bytes in its match.
 //   - age and PuTTY keys. `AGE-SECRET-KEY-1...` lines and the body lines of a
 //     `PuTTY-User-Key-File-3` file (`Private-Lines: 1` and the lines after it) are
 //     not masked in any entry point; only BEGIN ... PRIVATE KEY blocks are.
