@@ -68,9 +68,10 @@ func (m *memberContainers) track(c byte) {
 // credential word, keeping the key and the punctuation. It reads bytes, so a
 // member is found after any prefix, alone on a line, in pretty JSON or in a
 // single-quoted dict, and the result does not depend on chunk edges. It holds
-// only a key candidate, never a line. It runs on the output of a Stream, so
-// the line state of the stream (wide lines, folded headers) is never changed
-// by a shorter value. mask is the JSON-encoded mask, quotes included.
+// only a key candidate, never a line. A chunkStream runs it before the record
+// rules, on the bytes as they came in, so a record rule cannot hide a key from
+// it; a value it shortens is shorter for the record rules and the record limit
+// too. mask is the JSON-encoded mask, quotes included.
 //
 // Known limits: a quote is read by where it sits, so a single-quoted string
 // longer than the held bytes loses its end and a prose apostrophe cannot be

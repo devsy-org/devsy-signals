@@ -121,6 +121,19 @@
 // bytes, or its raw form is over 64 bytes without an escape and over
 // 384 with one.
 //
+// # Streams
+//
+// The package has no exported stream API. The chunk stream in stream.go is
+// internal and not reachable from outside the package. It joins the member
+// masker and the record rules, and each order in which one stage reads the
+// other's output has left a hole. It is exported only when both stages read
+// the original bytes and a record is masked whole wherever either one fires.
+//
+// Open until then: a one-line private key block loses its BEGIN line to the
+// member masker; a multi-line private key masks only its BEGIN line; and the
+// 64 KiB record limit is counted after the member masker has shortened or
+// lengthened the record, not on the original bytes.
+//
 // # Budgets
 //
 // SanitizeJSON reads at most 256 KiB. Input over that size, a document with

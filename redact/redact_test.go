@@ -116,6 +116,32 @@ func TestRedactFieldCredentialNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // measures process-wide allocations
+func TestMatcherLongSharedPrefixAndNoMatchAllocations(t *testing.T) {
+	secret := strings.Repeat("a", 2048) + "b"
+	r := New(Options{Values: []string{secret}})
+	prefix := strings.Repeat("a", 8192) + "c "
+	input := prefix + secret + " end"
+	if got, want := r.Redact(input), prefix+"*** end"; got != want {
+		t.Fatal("long shared-prefix redaction differed")
+	}
+	noMatch := strings.Repeat("a", 32768) + "c"
+	if got := r.matchLengths(noMatch, len(noMatch)); got != nil {
+		t.Fatal("no-match scan allocated a result")
+	}
+	if allocs := testing.AllocsPerRun(10, func() {
+		_ = r.matchLengths(noMatch, len(noMatch))
+	}); allocs != 0 {
+		t.Fatalf("no-match matcher allocations = %v, want zero", allocs)
+	}
+	stream := openStream(r)
+	split := len(input) - len(secret) + 1024
+	got := stream.RedactChunk(input[:split]) + stream.RedactChunk(input[split:]) + stream.Flush()
+	if got != prefix+"*** end" {
+		t.Fatal("long shared-prefix stream differed")
+	}
+}
+
 func BenchmarkRedactSharedPrefix(b *testing.B) {
 	for _, size := range []struct {
 		name string

@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -51,6 +52,28 @@ func (c *corpusCase) input() (string, error) {
 	default:
 		return c.Input, nil
 	}
+}
+
+func clip(text string) string {
+	const limit = 400
+	if len(text) <= limit {
+		return text
+	}
+	return fmt.Sprintf(
+		"%s ... [%d bytes] ... %s",
+		text[:limit/2],
+		len(text),
+		text[len(text)-limit/2:],
+	)
+}
+
+func streamOutput(s *chunkStream, chunks []string) string {
+	var out strings.Builder
+	for _, chunk := range chunks {
+		out.WriteString(s.RedactChunk(chunk))
+	}
+	out.WriteString(s.Flush())
+	return out.String()
 }
 
 // seededOffsets is a 32-bit linear congruential generator so a port in another

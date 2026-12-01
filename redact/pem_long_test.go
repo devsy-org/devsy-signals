@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func chunksOf(input string, size int) []string {
+	var chunks []string
+	for start := 0; start < len(input); start += size {
+		chunks = append(chunks, input[start:min(start+size, len(input))])
+	}
+	return chunks
+}
+
 func TestPEMLabelGrammar(t *testing.T) {
 	t.Parallel()
 	word := strings.Repeat("W", 5000)
