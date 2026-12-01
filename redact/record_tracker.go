@@ -43,16 +43,21 @@ func (t *recordTracker) retry(c byte) {
 
 func (t *recordTracker) feedJSON(c byte) bool {
 	arrayValue := t.afterArrayValue()
+	logColon := t.logColon(c, arrayValue)
 	switch t.scanner.feed(c) {
 	case statusOpen:
 		t.noteArrayValue()
 	case statusInvalid:
 		t.arrayValue = t.arrayValue || arrayValue
-		return t.reject(c, c == ':' && arrayValue && !t.continued)
+		return t.reject(c, logColon)
 	default:
 		return false
 	}
 	return false
+}
+
+func (t *recordTracker) logColon(c byte, arrayValue bool) bool {
+	return c == ':' && arrayValue && !t.continued && len(t.scanner.stack) == 1
 }
 
 func (t *recordTracker) afterArrayValue() bool {

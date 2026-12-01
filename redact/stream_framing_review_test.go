@@ -58,3 +58,28 @@ func TestStreamMasksColonBreakInCommittedArray(t *testing.T) {
 		assertAllStreamCuts(t, nil, input, `"***"`+ending+keepTail+ending)
 	}
 }
+
+func TestStreamMasksOversizeHeldLineAndKeepsTail(t *testing.T) {
+	t.Parallel()
+	for _, ending := range lineEndings {
+		line := strings.Repeat(" ", streamLineLimit) + "["
+		input := line + ending + "x" + ending
+		want := `"***"` + ending + "x" + ending
+		for _, cut := range []int{0, len(line), len(line) + 1, len(line) + len(ending), len(input)} {
+			if got := streamCutOutput(nil, input, cut); got != want {
+				t.Fatalf("split %d changed characters after the oversized line: %s", cut, clip(got))
+			}
+		}
+	}
+}
+
+func TestStreamMasksColonBreakInNestedArrayOnOpeningLine(t *testing.T) {
+	t.Parallel()
+	for _, ending := range lineEndings {
+		for _, gap := range []string{"", " "} {
+			input := `{"note":[123` + gap + `: sample-value` + ending + keepTail + ending
+			assertAllStreamCuts(t, nil, input, `"***"`+ending+keepTail+ending)
+		}
+		assertAllStreamCuts(t, nil, "[123:public] note"+ending, "[123:public] note"+ending)
+	}
+}

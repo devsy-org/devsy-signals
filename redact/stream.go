@@ -208,9 +208,7 @@ func (s *chunkStream) releaseHeld() {
 	record := streamRecord{
 		start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd, crlf: s.heldCRLF,
 	}
-	if len(s.held) != 0 {
-		record.data = s.held[:record.contentLength()]
-	}
+	record.setData(s.held)
 	s.records = append(s.records, record)
 	s.recordStart, s.held, s.heldEnd, s.heldCRLF = s.lineStart, nil, 0, false
 }
@@ -286,7 +284,7 @@ func (s *chunkStream) finishLine(delimiter byte) {
 
 func (s *chunkStream) continueRecord(delimiter byte) {
 	s.heldCRLF = delimiter == '\n' && s.heldEnd == '\r' && s.offset-s.lineStart == 1
-	if s.offset-s.recordStart <= streamLineLimit+2 {
+	if s.canHoldLine() {
 		s.held = append(s.held, s.line...)
 		s.held = append(s.held, delimiter)
 	} else {
@@ -297,6 +295,12 @@ func (s *chunkStream) continueRecord(delimiter byte) {
 	s.tracker.continued = true
 	s.recovering = !s.tracker.bad
 	s.lineTracker.reset()
+}
+
+func (s *chunkStream) canHoldLine() bool {
+	// The offset includes the just-read terminator, which is not in line yet.
+	length := s.offset - s.recordStart
+	return length <= streamLineLimit+2 && int64(len(s.held)+len(s.line)) == length-1
 }
 
 func (s *chunkStream) closeRecord(delimiter byte) {
@@ -425,4 +429,16 @@ func (r streamRecord) contentLength() int64 {
 		length--
 	}
 	return length
+}
+
+func (r *streamRecord) setData(data []byte) {
+	length := r.contentLength()
+	switch {
+	case length > streamLineLimit:
+		return
+	case length > int64(len(data)):
+		r.bad = true
+	default:
+		r.data = data[:length]
+	}
 }
