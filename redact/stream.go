@@ -11,8 +11,9 @@ const streamLineLimit = 64 * 1024
 
 // chunkStream redacts text that arrives in chunks of any size and gives the
 // same output however the input is split. It is internal: nothing exported
-// reaches it. A record is a line, held up to 64 KiB, and a longer one is
-// masked whole. It writes the default mask only and takes built-in rules only.
+// reaches it. A record is a line or a bracket-led JSON value, held up to
+// 64 KiB, and a longer one is masked whole. It writes the default mask only
+// and takes built-in rules only.
 //
 // The member masker reads the input first, and the record rules read what it
 // wrote. That order keeps a record rule from hiding a key or the opening
@@ -37,7 +38,13 @@ type chunkStream struct {
 	// moved counts the records that compaction copied, for the cost test.
 	moved       int
 	secrets     []byteSpan
+	tracker     recordTracker
+	lineTracker recordTracker
+	recovering  bool
 	recordStart int64
+	held        []byte
+	heldEnd     byte
+	heldCRLF    bool
 	members     memberMasker
 }
 
@@ -45,6 +52,8 @@ type streamRecord struct {
 	data       []byte
 	start, end int64
 	delimiter  byte
+	crlf       bool
+	bad        bool
 }
 
 type byteSpan struct {
@@ -152,21 +161,56 @@ func (s *chunkStream) maskMembers(text string) string {
 func (s *chunkStream) ingest(text string, delimiter byte) {
 	s.buffer(text)
 	s.scan(text)
+	for i := range len(text) {
+		s.track(text[i])
+	}
 	if delimiter != 0 {
 		s.scanDelimiter(delimiter)
+		s.track(delimiter)
 		s.finishLine(delimiter)
 	}
 }
 
-// buffer holds the record in s.line up to streamLineLimit. A record the line
-// cannot hold is dropped here and masked whole.
+// Keep the current line separate until the tracker commits to the record.
 func (s *chunkStream) buffer(text string) {
 	switch {
-	case len(text) > streamLineLimit-len(s.line):
+	case int64(len(text)) > streamLineLimit-(s.offset-s.lineStart):
 		s.line = nil
 	default:
 		s.line = append(s.line, text...)
 	}
+}
+
+func (s *chunkStream) track(c byte) {
+	rejected := s.tracker.feed(c)
+	if !s.recovering {
+		if rejected {
+			s.tracker.retry(c)
+		}
+		return
+	}
+	if s.lineTracker.feed(c) {
+		s.lineTracker.retry(c)
+	}
+	if rejected {
+		s.releaseHeld()
+		s.tracker, s.lineTracker = s.lineTracker, s.tracker
+	}
+	if rejected || !s.tracker.open() || s.tracker.bad {
+		s.recovering = false
+		s.lineTracker.reset()
+	}
+}
+
+// Recover at the physical line boundary without storing a replay copy or
+// rescanning an overlong line.
+func (s *chunkStream) releaseHeld() {
+	record := streamRecord{
+		start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd, crlf: s.heldCRLF,
+	}
+	record.setData(s.held)
+	s.records = append(s.records, record)
+	s.recordStart, s.held, s.heldEnd, s.heldCRLF = s.lineStart, nil, 0, false
 }
 
 func (s *chunkStream) scan(text string) {
@@ -202,6 +246,13 @@ func (s *chunkStream) scanByte(value byte, delimiter bool) {
 }
 
 func (s *chunkStream) addSecret(span byteSpan) {
+	n := len(s.secrets)
+	// Matches in one open record may mask it once, even across blank
+	// lines. Keep earlier records' spans for cross-record matching.
+	if n != 0 && s.secrets[n-1].end > s.recordStart && s.secrets[n-1].end <= span.start {
+		span.start = s.secrets[n-1].start
+		s.secrets = s.secrets[:n-1]
+	}
 	s.secrets = appendSpan(s.secrets, span)
 }
 
@@ -223,17 +274,51 @@ func appendSpan(spans []byteSpan, span byteSpan) []byteSpan {
 }
 
 func (s *chunkStream) finishLine(delimiter byte) {
+	if delimiter != 0 && s.tracker.open() {
+		s.continueRecord(delimiter)
+	} else {
+		s.closeRecord(delimiter)
+	}
 	s.lineStart = s.offset
-	s.closeRecord(delimiter)
+}
+
+func (s *chunkStream) continueRecord(delimiter byte) {
+	s.heldCRLF = delimiter == '\n' && s.heldEnd == '\r' && s.offset-s.lineStart == 1
+	if s.canHoldLine() {
+		s.held = append(s.held, s.line...)
+		s.held = append(s.held, delimiter)
+	} else {
+		s.held = nil
+	}
+	s.line = nil
+	s.heldEnd = delimiter
+	s.tracker.continued = true
+	s.recovering = !s.tracker.bad
+	s.lineTracker.reset()
+}
+
+func (s *chunkStream) canHoldLine() bool {
+	// The offset includes the just-read terminator, which is not in line yet.
+	length := s.offset - s.recordStart
+	return length <= streamLineLimit+2 && int64(len(s.held)+len(s.line)) == length-1
 }
 
 func (s *chunkStream) closeRecord(delimiter byte) {
 	record := streamRecord{
-		data: s.line, start: s.recordStart, end: s.offset,
-		delimiter: delimiter,
+		start: s.recordStart, end: s.offset,
+		delimiter: delimiter, bad: s.tracker.finish(),
+	}
+	if record.contentLength() <= streamLineLimit {
+		record.data = s.line
+		if len(s.held) != 0 {
+			s.held = append(s.held, s.line...)
+			record.data = s.held
+		}
 	}
 	s.records = append(s.records, record)
-	s.line = nil
+	s.line, s.held, s.heldEnd, s.heldCRLF = nil, nil, 0, false
+	s.recovering = false
+	s.lineTracker.reset()
 	s.recordStart = s.offset
 }
 
@@ -275,6 +360,9 @@ func (s *chunkStream) writeRecord(output *strings.Builder, record streamRecord) 
 		s.secrets = s.secrets[1:]
 	}
 	output.WriteString(s.recordText(record))
+	if record.crlf {
+		output.WriteByte('\r')
+	}
 	if record.delimiter != 0 {
 		output.WriteByte(record.delimiter)
 	}
@@ -284,13 +372,52 @@ func (s *chunkStream) recordText(record streamRecord) string {
 	switch {
 	case record.contentLength() == 0:
 		return ""
-	case record.contentLength() > streamLineLimit:
+	case record.contentLength() > streamLineLimit, record.bad:
 		return s.base.jsonMask()
 	case len(s.secrets) > 0 && s.secrets[0].start < record.end:
 		return s.base.jsonMask()
 	default:
-		return s.base.Redact(string(record.data))
+		return s.redactRecord(string(record.data))
 	}
+}
+
+func (s *chunkStream) redactRecord(text string) string {
+	if strings.ContainsAny(text, "\r\n") && s.physicalLineMasks(text) {
+		return s.base.jsonMask()
+	}
+	return s.base.Redact(text)
+}
+
+// Grouped JSON reads strings separately. Preserve the physical-line rules
+// by masking the group when a line still needs a mask.
+func (s *chunkStream) physicalLineMasks(text string) bool {
+	jsonMask := s.base.jsonMask()
+	for {
+		cut := strings.IndexAny(text, "\r\n")
+		line := text
+		if cut >= 0 {
+			line = text[:cut]
+		}
+		if s.lineNeedsMask(line, jsonMask) {
+			return true
+		}
+		if cut < 0 {
+			return false
+		}
+		text = text[cut+1:]
+	}
+}
+
+func (s *chunkStream) lineNeedsMask(line, jsonMask string) bool {
+	masked := s.base.Redact(line)
+	if masked == line || strings.ReplaceAll(masked, jsonMask, defaultMask) ==
+		strings.ReplaceAll(line, jsonMask, defaultMask) {
+		return false
+	}
+	// A mask changes when its spelling changes. JSON normalization does not.
+	probe := *s.base
+	probe.mask = "###"
+	return probe.Redact(line) != masked
 }
 
 func (r streamRecord) contentLength() int64 {
@@ -298,5 +425,20 @@ func (r streamRecord) contentLength() int64 {
 	if r.delimiter != 0 {
 		length--
 	}
+	if r.crlf {
+		length--
+	}
 	return length
+}
+
+func (r *streamRecord) setData(data []byte) {
+	length := r.contentLength()
+	switch {
+	case length > streamLineLimit:
+		return
+	case length > int64(len(data)):
+		r.bad = true
+	default:
+		r.data = data[:length]
+	}
 }
