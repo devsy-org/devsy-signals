@@ -124,12 +124,7 @@ func (j *pemJSONRoll) readDeep(c byte) {
 func (j *pemJSONRoll) readString(c byte, escape bool, hex uint8) {
 	switch {
 	case j.scanner.state != scanString:
-		j.flushHigh()
-		j.roll.m = newPEMMatcher(j.roll.open, j.roll.label)
-		j.opener.m = pemMatcher{}
-		if j.phase == pemJSONString {
-			j.phase = pemJSONDone
-		}
+		j.finishString()
 	case hex != 0:
 		j.unit = j.unit<<4 | hexValue(c)
 		if hex == 1 {
@@ -144,6 +139,20 @@ func (j *pemJSONRoll) readString(c byte, escape bool, hex uint8) {
 	case c != '\\':
 		j.flushHigh()
 		j.writeByte(c)
+	}
+}
+
+func (j *pemJSONRoll) finishString() {
+	j.flushHigh()
+	if j.phase != pemJSONDeep {
+		wasOpen := j.roll.open
+		j.roll.finishLabel()
+		j.noteOpening(wasOpen)
+	}
+	j.roll.m = newPEMMatcher(j.roll.open, j.roll.label)
+	j.opener.m = pemMatcher{}
+	if j.phase == pemJSONString {
+		j.phase = pemJSONDone
 	}
 }
 
@@ -174,6 +183,10 @@ func (j *pemJSONRoll) writeByte(c byte) {
 	j.rememberFallbackBegin(c)
 	wasOpen := j.roll.open
 	j.roll.writeByte(c)
+	j.noteOpening(wasOpen)
+}
+
+func (j *pemJSONRoll) noteOpening(wasOpen bool) {
 	if !wasOpen && j.roll.open {
 		j.opened = j.offset
 	}

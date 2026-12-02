@@ -71,6 +71,39 @@ func TestPEMJSONFallbackDoesNotJoinStrings(t *testing.T) {
 	}
 }
 
+func TestPEMJSONStringSettlesPendingLabel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		phase    pemJSONPhase
+		used     int
+		wasOpen  bool
+		wantOpen bool
+		wantAt   int
+	}{
+		{"at limit", pemJSONString, pemLabelMax - 1, false, false, 0},
+		{"over limit", pemJSONString, pemLabelMax, false, true, 41},
+		{"group over limit", pemJSONGroup, pemLabelMax, false, true, 41},
+		{"oversized end cannot close", pemJSONString, pemLabelMax, true, true, 0},
+		{"deep unchanged", pemJSONDeep, pemLabelMax, false, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			state := pemStreamState{open: tc.wasOpen}
+			j := newPEMJSONRoll(state.roll())
+			j.phase, j.offset = tc.phase, 40
+			j.scanner.beginString(false)
+			j.roll.m.phase, j.roll.m.used, j.roll.m.dashes = phLabel, tc.used, 1
+			j.feed(`"`, 0)
+			if j.roll.open != tc.wantOpen || j.roll.closed || j.opened != tc.wantAt ||
+				j.roll.m.phase != phDash {
+				t.Fatalf("open = %t, closed = %t, opened = %d, phase = %v; want open = %t at %d",
+					j.roll.open, j.roll.closed, j.opened, j.roll.m.phase, tc.wantOpen, tc.wantAt)
+			}
+		})
+	}
+}
+
 func TestPEMLongLineSettlesPendingLabelBytes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
