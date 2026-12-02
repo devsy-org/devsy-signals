@@ -25,12 +25,12 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.23.x
+          go-version: 1.26.x
       - name: Test Go floor
         run: go test ./... && go vet ./...
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.26.x
+          go-version: 1.27.x
       - name: Test current Go
         run: go test -race ./...
       - name: Test tools module

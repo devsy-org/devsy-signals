@@ -163,16 +163,14 @@ func TestFindTokensIsSafeForConcurrentUse(t *testing.T) {
 	want := FindTokens(text)
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 200 {
 				if got := FindTokens(text); !slices.Equal(got, want) {
 					t.Errorf("concurrent FindTokens gave %v, want %v", got, want)
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

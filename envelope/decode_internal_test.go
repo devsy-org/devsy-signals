@@ -29,8 +29,8 @@ func checkFieldReader(t *testing.T, typ reflect.Type, read func(*recordFields)) 
 	t.Helper()
 	fields := &recordFields{values: make(map[string]any)}
 	count := 0
-	for i := range typ.NumField() {
-		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+	for field := range typ.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if name == "v" {
 			continue
 		}

@@ -118,9 +118,7 @@ func TestNewIDConcurrentUnique(t *testing.T) {
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 1000 {
 				id := NewID()
 				mu.Lock()
@@ -130,7 +128,7 @@ func TestNewIDConcurrentUnique(t *testing.T) {
 				seen[id] = true
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

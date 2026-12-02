@@ -144,7 +144,7 @@ func matchesAuditAddress(format, text string) bool {
 var auditDNSLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func validAuditDNS(name string) bool {
-	for _, label := range strings.Split(strings.TrimSuffix(name, "."), ".") {
+	for label := range strings.SplitSeq(strings.TrimSuffix(name, "."), ".") {
 		if !auditDNSLabel.MatchString(label) {
 			return false
 		}
@@ -158,7 +158,7 @@ func validAuditRef(ref string) bool {
 	if ref == "" || auditRefForbidden.MatchString(ref) {
 		return false
 	}
-	for _, component := range strings.Split(ref, "/") {
+	for component := range strings.SplitSeq(ref, "/") {
 		if strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
 			return false
 		}
