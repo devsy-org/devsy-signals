@@ -6,7 +6,7 @@ Shared observability contract for Devsy: the record envelope, error codes, attri
 
 | Path | Content |
 |---|---|
-| repo root | Go module `github.com/devsy-org/devsy-signals` (stdlib only, Go 1.23 or newer); `doc.go` only |
+| repo root | Go module `github.com/devsy-org/devsy-signals` (stdlib only, Go 1.26 or newer); `doc.go` only |
 | `envelope/` | Record envelope Go types, decoding and validation |
 | `codes/` | Registered error codes, generated from `schema/errors.yaml` |
 | `attrkey/` | Shared slog attribute keys |
@@ -14,8 +14,10 @@ Shared observability contract for Devsy: the record envelope, error codes, attri
 | `redact/` | Redaction rules shared by every Devsy sink |
 | `schema/` | Envelope and audit data JSON Schemas, `errors.yaml`, `errors.published.yaml` |
 | `fixtures/` | Envelope and redaction fixtures, run by the Go tests |
-| `tools/` | Separate Go module (Go 1.24 or newer): generators, the append-only registry check and schema tests |
+| `tools/` | Separate Go module (Go 1.26 or newer): generators, the append-only registry check and schema tests |
 | `ts/` | `src/codes.ts`, generated from `schema/errors.yaml`; the planned TypeScript package for Desktop, with no `package.json` yet |
+
+Use Go 1.27 for development. CI also tests the root module on Go 1.26.
 
 ## Error registry
 
@@ -25,7 +27,7 @@ Shared observability contract for Devsy: the record envelope, error codes, attri
 cd tools && go run ./cmd/gencodes
 ```
 
-CI fails when the generated files differ from a fresh run. CI also runs `go run ./cmd/checkpublished -base <sha>` in `tools`, which keeps `schema/errors.published.yaml` append-only. On a pull request the base is the PR base commit; on a push to `main` it is the previous `main` commit (`github.event.before`), and the check is skipped when that is empty or the all-zero sha. A pull request run passes `-require-base`, so an empty base fails instead of skipping. If a historical registry or inventory file at the base is over the 256 KiB limit, the check fails with a "too large" error; a maintainer commit that also shrinks the file below the limit fixes it. The `tools` directory is a separate Go module, so the root module keeps no dependencies. The generator needs Go 1.24 or newer.
+CI fails when the generated files differ from a fresh run. CI also runs `go run ./cmd/checkpublished -base <sha>` in `tools`, which keeps `schema/errors.published.yaml` append-only. On a pull request the base is the PR base commit; on a push to `main` it is the previous `main` commit (`github.event.before`), and the check is skipped when that is empty or the all-zero sha. A pull request run passes `-require-base`, so an empty base fails instead of skipping. If a historical registry or inventory file at the base is over the 256 KiB limit, the check fails with a "too large" error; a maintainer commit that also shrinks the file below the limit fixes it. The `tools` directory is a separate Go module, so the root module keeps no dependencies.
 
 ## Versioning
 
