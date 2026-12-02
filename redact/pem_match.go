@@ -1,9 +1,6 @@
 package redact
 
-import (
-	"bytes"
-	"strings"
-)
+import "strings"
 
 // pemLabelMax is the most bytes between the BEGIN or END keyword and the dashes
 // that close the label, whitespace included; the closing dashes are not
@@ -140,14 +137,15 @@ func (m *pemMatcher) stepLabel(c byte) bool {
 		if m.dashes == pemDashMin {
 			return m.labelDone()
 		}
-		m.add('-')
 		return false
 	}
 	m.used += m.dashes + 1
 	if m.used > pemLabelMax {
 		return m.overflow(c)
 	}
-	m.dashes = 0
+	for ; m.dashes > 0; m.dashes-- {
+		m.add('-')
+	}
 	if isPEMSpace(c) {
 		m.gap = len(m.label) > 0
 	} else {
@@ -179,10 +177,8 @@ func (m *pemMatcher) add(c byte) {
 
 // labelDone settles the label at its fourth closing dash.
 func (m *pemMatcher) labelDone() bool {
-	label := bytes.TrimRight(m.label[:max(len(m.label)-(pemDashMin-1), 0)], " ")
-	m.label = label
 	m.phase = phDash
-	if m.accepts(label) {
+	if m.accepts(m.label) {
 		m.dashes = 0
 		return true
 	}
@@ -284,9 +280,16 @@ func pemBeginFrom(text string, from int) (pemBegun, bool) {
 // pemEndFrom returns the offset after the first END marker at or after from
 // whose label equals label. An END marker with another label is body.
 func pemEndFrom(text string, from int, label string) (int, bool) {
-	m := newPEMMatcher(true, label)
-	_, end, ok := pemFind(text, from, &m)
+	end, _, ok := pemEndOffsets(text, from, label)
 	return end, ok
+}
+
+// The suffix offset can include trailing dashes that the matcher did not
+// consume. They may belong to another marker after decoding escapes.
+func pemEndOffsets(text string, from int, label string) (end, markerEnd int, ok bool) {
+	m := newPEMMatcher(true, label)
+	_, end, ok = pemFind(text, from, &m)
+	return end, from + m.pos, ok
 }
 
 // pemBlock matches the first private key block at or after i, from its BEGIN
@@ -318,4 +321,56 @@ func pemOpenIn(text string) (string, bool) {
 		}
 		from = end
 	}
+}
+
+// pemRoll follows a block on a line that cannot be held for pemOpenIn.
+type pemRoll struct {
+	m      pemMatcher
+	label  string
+	offset int
+	end    int
+	open   bool
+	closed bool
+}
+
+func (r *pemRoll) feed(piece string) {
+	for i := 0; i < len(piece); i++ {
+		if r.m.phase == phDash && r.m.dashes == 0 {
+			next := strings.IndexByte(piece[i:], '-')
+			if next < 0 {
+				r.offset += len(piece) - i
+				return
+			}
+			i += next
+			r.offset += next
+		}
+		r.writeByte(piece[i])
+	}
+}
+
+func (r *pemRoll) writeByte(c byte) {
+	r.offset++
+	if r.m.step(c) {
+		r.advance()
+	}
+}
+
+func (r *pemRoll) finishLabel() {
+	m := &r.m
+	// A short dash run left at the line boundary cannot close the label.
+	if m.phase == phLabel && m.used+m.dashes > pemLabelMax && m.overflow(0) {
+		r.advance()
+	}
+}
+
+func (r *pemRoll) advance() {
+	if r.open {
+		if !r.closed {
+			r.end = r.offset
+		}
+		r.open, r.closed, r.label = false, true, ""
+	} else {
+		r.open, r.label = true, string(r.m.label)
+	}
+	r.m = newPEMMatcher(r.open, r.label)
 }

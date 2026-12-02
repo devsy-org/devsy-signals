@@ -141,10 +141,23 @@
 // limit. If a physical line inside a grouped record still needs a mask, the
 // stream masks the whole group.
 //
-// Open until then: a one-line private key block loses its BEGIN line to the
-// member masker; a multi-line private key masks only its BEGIN line; and the
-// 64 KiB record limit is counted after the member masker has shortened or
-// lengthened the record, not on the original bytes.
+// A private key BEGIN that has not been closed on its line starts a block,
+// even when escaped in a complete JSON line. The stream masks each body
+// line, including blank lines, through a matching END. An overlong line
+// still participates: the matchers keep only their current and open labels,
+// up to 64 KiB per label, instead of the line. Brackets inside the body do
+// not extend a JSON record. If decoding or masking the whole END line
+// makes the boundary of a safe suffix uncertain, the stream masks the line.
+//
+// Without an END, the stream masks through the first body line that brings
+// the total to at least 64 KiB, line endings included. It then writes a
+// marker and applies ordinary redaction to subsequent lines. Private key
+// body bytes after the cap may pass. Flush marks an open block as
+// unterminated if it has not reached the cap. Neither marker splits a CRLF.
+// Unlike the stream, Redact masks the whole block as one mask without a cap.
+//
+// The member masker can hide a BEGIN or END and change the byte totals.
+// The record and private key limits count its output, not the original bytes.
 //
 // # Budgets
 //
