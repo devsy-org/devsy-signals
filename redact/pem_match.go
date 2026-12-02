@@ -355,6 +355,14 @@ func (r *pemRoll) writeByte(c byte) {
 	}
 }
 
+func (r *pemRoll) finishLabel() {
+	m := &r.m
+	// A short dash run left at the line boundary cannot close the label.
+	if m.phase == phLabel && m.used+m.dashes > pemLabelMax && m.overflow(0) {
+		r.advance()
+	}
+}
+
 func (r *pemRoll) advance() {
 	if r.open {
 		if !r.closed {

@@ -22,6 +22,7 @@ type pemJSONRoll struct {
 	scanner jsonScanner
 	phase   pemJSONPhase
 	roll    pemRoll
+	opener  pemRoll
 	unit    rune
 	high    rune
 	offset  int
@@ -99,8 +100,9 @@ func (j *pemJSONRoll) reject() {
 		j.phase = pemJSONDeep
 		j.scanner.reset()
 		if j.wasOpen && !j.afterRawEnd(j.opened) {
-			j.roll = pemRoll{}
+			j.roll = j.opener
 		}
+		j.opener = pemRoll{}
 	default:
 		j.phase = pemJSONRejected
 	}
@@ -124,6 +126,7 @@ func (j *pemJSONRoll) readString(c byte, escape bool, hex uint8) {
 	case j.scanner.state != scanString:
 		j.flushHigh()
 		j.roll.m = newPEMMatcher(j.roll.open, j.roll.label)
+		j.opener.m = pemMatcher{}
 		if j.phase == pemJSONString {
 			j.phase = pemJSONDone
 		}
@@ -168,10 +171,19 @@ func (j *pemJSONRoll) writeByte(c byte) {
 	if j.phase == pemJSONDeep && j.wasOpen && !j.afterRawEnd(j.offset) {
 		return
 	}
+	j.rememberFallbackBegin(c)
 	wasOpen := j.roll.open
 	j.roll.writeByte(c)
 	if !wasOpen && j.roll.open {
 		j.opened = j.offset
+	}
+}
+
+// Keep an opener the validated matcher may read as body after a raw END.
+// Only depth fallback uses it, and it never authorizes a close.
+func (j *pemJSONRoll) rememberFallbackBegin(c byte) {
+	if j.phase != pemJSONDeep && j.wasOpen && j.afterRawEnd(j.offset) && !j.opener.open {
+		j.opener.writeByte(c)
 	}
 }
 

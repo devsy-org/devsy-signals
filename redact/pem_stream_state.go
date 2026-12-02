@@ -60,6 +60,7 @@ func (l *pemLongLine) feed(piece string) {
 }
 
 func (l *pemLongLine) result() *pemRoll {
+	l.raw.finishLabel()
 	if decoded := l.json.preferred(l.raw); decoded != nil {
 		return decoded
 	}
