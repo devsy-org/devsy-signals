@@ -88,6 +88,45 @@ func TestStreamPEMSeparatesBodyFromJSONRecords(t *testing.T) {
 		"***\n***\n***\n{\"note\":\n\"safe\"}\n")
 }
 
+func TestStreamPEMEndTailContinuesRecord(t *testing.T) {
+	t.Parallel()
+	for _, eol := range lineEndings {
+		prefix := pemBeginRSA + eol + "example body" + eol
+		head := pemEndRSA + " {" + eol
+		tail := `"note": "public"}` + eol
+		wantPrefix := "***" + eol + "***" + eol
+		wantTail := "*** {" + eol + tail
+		stream := openStream(nil)
+		if got := stream.RedactChunk(prefix + head); got != wantPrefix {
+			t.Fatalf("tail emitted before record completed: %q", got)
+		}
+		if got := stream.RedactChunk(tail) + stream.Flush(); got != wantTail {
+			t.Fatalf("tail record output: got %q, want %q", got, wantTail)
+		}
+		assertPEMAtSplits(t, prefix+head+tail, wantPrefix+wantTail)
+	}
+}
+
+func TestStreamPEMEndTailRecoversAtPhysicalLine(t *testing.T) {
+	t.Parallel()
+	const next = "{\n\"note\": \"public\"}\n"
+	input := pemBeginRSA + "\n" + pemEndRSA + " {\n" + next
+	assertPEMAtSplits(t, input, "***\n*** {\n"+next)
+}
+
+func TestStreamPEMLongEndTailContinuesRecord(t *testing.T) {
+	t.Parallel()
+	for _, chars := range []int{streamLineLimit - len(pemEndRSA) - 2, streamLineLimit} {
+		prefix := pemBeginRSA + "\n"
+		padding := strings.Repeat("x", chars)
+		head := padding + pemEndRSA + " {\n"
+		tail := "\"note\": \"public\"}\nafter\n"
+		input := prefix + head + tail
+		assertPEMNearCuts(t, input, "***\n***\nafter\n",
+			len(prefix)+len(padding), len(prefix)+len(head), len(prefix)+streamLineLimit)
+	}
+}
+
 func TestStreamPEMEndCannotExposeHeaderValue(t *testing.T) {
 	t.Parallel()
 	const canary = "synthetic-header-value"

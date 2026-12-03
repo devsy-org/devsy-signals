@@ -44,6 +44,7 @@ type chunkStream struct {
 	held        []byte
 	heldEnd     byte
 	heldCRLF    bool
+	heldPEM     pemLine
 	members     memberMasker
 	pem         pemStreamState
 	pemRoll     *pemLongLine
@@ -183,6 +184,10 @@ func (s *chunkStream) trackLine(text string) {
 	if s.pem.open {
 		return
 	}
+	s.trackText(text)
+}
+
+func (s *chunkStream) trackText(text string) {
 	for i := range len(text) {
 		s.track(text[i])
 	}
@@ -192,14 +197,21 @@ func (s *chunkStream) trackLine(text string) {
 func (s *chunkStream) buffer(text string) {
 	switch {
 	case s.pemRoll != nil:
-		s.pemRoll.feed(text)
+		s.feedLongLine(text)
 	case int64(len(text)) > streamLineLimit-(s.offset-s.lineStart):
 		s.pemRoll = s.pem.rollLongLine()
-		s.pemRoll.feed(string(s.line))
-		s.pemRoll.feed(text)
+		s.feedLongLine(string(s.line))
+		s.feedLongLine(text)
 		s.line = nil
 	default:
 		s.line = append(s.line, text...)
+	}
+}
+
+func (s *chunkStream) feedLongLine(text string) {
+	tail := s.pemRoll.feed(text)
+	if s.pem.open {
+		s.trackText(tail)
 	}
 }
 
@@ -229,11 +241,12 @@ func (s *chunkStream) track(c byte) {
 func (s *chunkStream) releaseHeld() {
 	record := streamRecord{
 		start: s.recordStart, end: s.lineStart, delimiter: s.heldEnd, crlf: s.heldCRLF,
-		pemCap: s.pem.takeCapMarker(),
+		pem: s.heldPEM, pemCap: s.pem.takeCapMarker(),
 	}
 	record.setData(s.held)
 	s.records = append(s.records, record)
 	s.recordStart, s.held, s.heldEnd, s.heldCRLF = s.lineStart, nil, 0, false
+	s.heldPEM = pemLine{}
 }
 
 func (s *chunkStream) scan(text string) {
@@ -299,12 +312,30 @@ func appendSpan(spans []byteSpan, span byteSpan) []byteSpan {
 func (s *chunkStream) finishLine(delimiter byte) {
 	pem := s.pem.finish(s.line, s.offset-s.lineStart, delimiter, s.pemRoll)
 	s.pemRoll = nil
-	if delimiter != 0 && pem.role == pemOrdinary && s.tracker.open() {
+	tail := s.trackEndTail(pem, delimiter)
+	if delimiter != 0 && (pem.role == pemOrdinary || tail) && s.tracker.open() {
+		if tail {
+			s.heldPEM = pem
+		}
 		s.continueRecord(delimiter)
 	} else {
 		s.closeRecord(delimiter, pem)
 	}
 	s.lineStart = s.offset
+}
+
+// Only a confirmed raw END with no new open block can start a tail record.
+func (s *chunkStream) trackEndTail(pem pemLine, delimiter byte) bool {
+	if pem.end == 0 || s.pem.open {
+		return false
+	}
+	if pem.role == pemEndLineRole {
+		s.trackText(string(s.line[pem.end:]))
+	}
+	if delimiter != 0 {
+		s.track(delimiter)
+	}
+	return true
 }
 
 func (s *chunkStream) continueRecord(delimiter byte) {
@@ -332,7 +363,7 @@ func (s *chunkStream) closeRecord(delimiter byte, pem pemLine) {
 	record := streamRecord{
 		start: s.recordStart, end: s.offset,
 		delimiter: delimiter, bad: s.tracker.finish(),
-		pem: pem, pemCap: s.pem.takeCapMarker(),
+		pem: s.recordPEM(pem), pemCap: s.pem.takeCapMarker(),
 	}
 	if pem.role == pemBeginLineRole && s.recordStart != s.lineStart {
 		record.pem.role = pemBodyLine
@@ -346,9 +377,20 @@ func (s *chunkStream) closeRecord(delimiter byte, pem pemLine) {
 	}
 	s.records = append(s.records, record)
 	s.line, s.held, s.heldEnd, s.heldCRLF = nil, nil, 0, false
+	s.heldPEM = pemLine{}
 	s.recovering = false
 	s.lineTracker.reset()
 	s.recordStart = s.offset
+}
+
+func (s *chunkStream) recordPEM(pem pemLine) pemLine {
+	if s.heldPEM.role == pemOrdinary {
+		return pem
+	}
+	if pem.role == pemOrdinary {
+		return s.heldPEM
+	}
+	return pemLine{role: pemBodyLine}
 }
 
 func (s *chunkStream) safeOffset() int64 {
@@ -418,6 +460,9 @@ func (s *chunkStream) pemRecordText(record streamRecord) string {
 }
 
 func (s *chunkStream) pemEndText(record streamRecord) string {
+	if record.pem.end > len(record.data) {
+		return s.base.Mask()
+	}
 	text := string(record.data)
 	record.data = record.data[record.pem.end:]
 	record.start += int64(record.pem.end)
