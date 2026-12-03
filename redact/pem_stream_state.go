@@ -54,9 +54,14 @@ type pemLongLine struct {
 	json pemJSONRoll
 }
 
-func (l *pemLongLine) feed(piece string) {
+func (l *pemLongLine) feed(piece string) string {
+	offset := l.raw.offset
 	l.raw.feed(piece)
 	l.json.feed(piece, l.raw.end)
+	if l.raw.end == 0 {
+		return ""
+	}
+	return piece[max(0, l.raw.end-offset):]
 }
 
 func (l *pemLongLine) result() *pemRoll {
@@ -94,9 +99,19 @@ func (p *pemStreamState) finish(
 		p.body += length
 	}
 	if long != nil {
-		return p.finishLong(long.result())
+		return p.finishRolledLine(long)
 	}
 	return p.finishShort(line)
+}
+
+func (p *pemStreamState) finishRolledLine(long *pemLongLine) pemLine {
+	wasOpen := p.open
+	roll := long.result()
+	line := p.finishLong(roll)
+	if wasOpen && roll == &long.raw && roll.closed {
+		line.end = roll.end
+	}
+	return line
 }
 
 func (p *pemStreamState) finishLong(roll *pemRoll) pemLine {
