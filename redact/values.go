@@ -178,11 +178,15 @@ func (w *valueWalk) float(v reflect.Value) any {
 	if math.IsNaN(number) || math.IsInf(number, 0) {
 		return w.placeholder(v)
 	}
-	w.outputLeft -= 24 // JSON can use fixed point where FormatFloat uses exponents.
+	var value any = number
 	if v.Kind() == reflect.Float32 {
-		return w.number(float32(number), strconv.FormatFloat(number, 'g', -1, 32))
+		value = float32(number)
 	}
-	return w.number(number, strconv.FormatFloat(number, 'g', -1, 64))
+	if w.redactor.ContainsValue(strconv.FormatFloat(number, 'g', -1, v.Type().Bits())) {
+		return w.addString(w.redactor.valueMask())
+	}
+	raw, _ := json.Marshal(value)
+	return w.number(value, string(raw))
 }
 
 func (w *valueWalk) jsonNumber(value string) any {

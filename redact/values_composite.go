@@ -11,10 +11,14 @@ import (
 )
 
 type valueObject struct {
-	walk     *valueWalk
-	values   map[string]any
-	reserved map[string]bool
-	aliases  map[string]int
+	walk    *valueWalk
+	members []valueMember
+}
+
+type valueMember struct {
+	name    string
+	value   any
+	natural bool
 }
 
 func (w *valueWalk) slogValue(value slog.Value, depth int) any {
@@ -39,7 +43,7 @@ func (w *valueWalk) slogAttrs(attrs []slog.Attr, depth int) any {
 			break
 		}
 	}
-	return object.values
+	return object.finish()
 }
 
 func (w *valueWalk) collectionFits(size int) bool {
@@ -77,7 +81,7 @@ func (w *valueWalk) mapping(v reflect.Value, depth int) any {
 			break
 		}
 	}
-	return object.values
+	return object.finish()
 }
 
 func (o valueObject) preflightMap(v reflect.Value, depth int) {
@@ -111,7 +115,7 @@ func (w *valueWalk) structure(v reflect.Value, depth int) any {
 			object.add(name, child, depth+1, quote)
 		}
 	}
-	return object.values
+	return object.finish()
 }
 
 func fieldName(field reflect.StructField, value reflect.Value) (string, bool, bool) {
@@ -142,16 +146,10 @@ func emptyField(value reflect.Value) bool {
 }
 
 func (w *valueWalk) object() valueObject {
-	result := valueObject{walk: w}
-	if !w.preflight {
-		result.values = make(map[string]any)
-		result.reserved = make(map[string]bool)
-		result.aliases = make(map[string]int)
-	}
-	return result
+	return valueObject{walk: w}
 }
 
-func (o valueObject) add(key string, value reflect.Value, depth int, quote bool) {
+func (o *valueObject) add(key string, value reflect.Value, depth int, quote bool) {
 	w := o.walk
 	if !w.takeText(len(key)) {
 		return
@@ -164,17 +162,21 @@ func (o valueObject) add(key string, value reflect.Value, depth int, quote bool)
 	if !ok {
 		return
 	}
+	output := w.memberValue(key, value, depth, quote)
+	o.members = append(o.members, valueMember{name: name, value: output, natural: name == key})
+}
+
+func (w *valueWalk) memberValue(key string, value reflect.Value, depth int, quote bool) any {
 	if credentialKey(key) {
 		w.inputLeft -= valueNodeCost
-		o.values[name] = w.addString(w.redactor.valueMask())
-		return
+		return w.addString(w.redactor.valueMask())
 	}
 	before := w.outputLeft
 	output := w.walk(value, depth)
 	if quote && !w.exhausted() {
-		output = w.quoteScalar(output, before)
+		return w.quoteScalar(output, before)
 	}
-	o.values[name] = output
+	return output
 }
 
 func (o valueObject) takeName(key string) (string, bool) {
@@ -185,20 +187,61 @@ func (o valueObject) takeName(key string) (string, bool) {
 		return "", false
 	}
 	w.outputLeft -= jsonStringSize(name) + 1
-	if len(o.values) != 0 {
+	if len(o.members) != 0 {
 		w.outputLeft--
 	}
-	if w.exhausted() {
+	return name, !w.exhausted()
+}
+
+func (o valueObject) finish() any {
+	w := o.walk
+	if w.preflight || w.exhausted() {
+		return nil
+	}
+	values := make(map[string]any, len(o.members))
+	natural, reserved := o.reservedNames()
+	aliases := make(map[string]int)
+	for _, member := range o.members {
+		name := member.name
+		_, used := values[name]
+		if used || (!member.natural && natural[name]) {
+			var ok bool
+			name, ok = w.valueAlias(name, reserved, aliases)
+			if !ok {
+				return nil
+			}
+		}
+		values[name] = member.value
+	}
+	return values
+}
+
+func (o valueObject) reservedNames() (map[string]bool, map[string]bool) {
+	natural := make(map[string]bool, len(o.members))
+	reserved := make(map[string]bool, len(o.members))
+	for _, member := range o.members {
+		reserved[member.name] = true
+		if member.natural {
+			natural[member.name] = true
+		}
+	}
+	return natural, reserved
+}
+
+func (w *valueWalk) valueAlias(
+	name string,
+	reserved map[string]bool,
+	aliases map[string]int,
+) (string, bool) {
+	alias, ok := unusedKeyWithin(name, reserved, aliases, func(size int) bool {
+		return size <= w.outputLeft
+	})
+	if !ok {
+		w.outputLeft = -1
 		return "", false
 	}
-	if !o.reserved[name] {
-		o.reserved[name] = true
-		return name, true
-	}
-	return unusedKeyWithin(name, o.reserved, o.aliases, func(size int) bool {
-		w.outputLeft -= size
-		return !w.exhausted()
-	})
+	w.outputLeft -= len(alias) - len(name)
+	return alias, true
 }
 
 func (w *valueWalk) quoteScalar(value any, before int) any {
@@ -265,15 +308,12 @@ func (w *valueWalk) bytes(data []byte, depth int) any {
 
 func (w *valueWalk) redactBytes(data []byte, depth int) any {
 	raw := string(data)
-	out, ok := w.redactor.redactValueText(raw, 6*w.outputLeft+2)
-	if !ok {
-		w.outputLeft = -1
-		return nil
+	if utf8.ValidString(raw) {
+		if out, valid := w.redactor.redactJSON(raw); valid {
+			return w.renderJSONBytes(out, maxValueDepth-depth)
+		}
 	}
-	if len(out) <= maxValueBytes && utf8.ValidString(raw) && json.Valid(data) {
-		return w.renderJSONBytes(out, maxValueDepth-depth)
-	}
-	return w.addString(out)
+	return w.renderText(raw)
 }
 
 func (w *valueWalk) renderJSONBytes(out string, limit int) any {
@@ -283,7 +323,10 @@ func (w *valueWalk) renderJSONBytes(out string, limit int) any {
 		return w.addString(out)
 	}
 	w.outputLeft -= len(rendered)
-	return raw
+	if w.exhausted() {
+		return nil
+	}
+	return json.RawMessage(rendered)
 }
 
 func jsonValueDepthFits(text string, limit int) bool {
