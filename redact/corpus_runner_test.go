@@ -111,6 +111,7 @@ func runCorpusCase(t *testing.T, c *corpusCase) {
 
 func checkCorpusOutput(t *testing.T, c *corpusCase, output string) {
 	t.Helper()
+	checkCorpusByteOutput(t, c, output)
 	for _, canary := range c.MustNotContain {
 		for _, form := range canaryForms(canary) {
 			if strings.Contains(output, form) {

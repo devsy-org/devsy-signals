@@ -2,6 +2,7 @@ package redact
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,6 +11,47 @@ import (
 	"testing"
 	"time"
 )
+
+func checkCorpusByteOutput(t *testing.T, c *corpusCase, output string) {
+	t.Helper()
+	if c.Mode != corpusValueMode || len(c.MustNotContain) == 0 {
+		return
+	}
+	spec, err := parseValueSpec(c.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Type != "bytes" {
+		return
+	}
+	var field string
+	if json.Unmarshal([]byte(output), &field) != nil {
+		return
+	}
+	for _, canary := range c.MustNotContain {
+		if corpusByteFieldContains(field, canary) {
+			t.Errorf("canary %q leaked in the JSON byte value", canary)
+		}
+	}
+}
+
+func corpusByteFieldContains(field, canary string) bool {
+	if strings.Contains(field, canary) {
+		return true
+	}
+	raw, err := base64.StdEncoding.DecodeString(field)
+	if err == nil && strings.Contains(string(raw), canary) {
+		return true
+	}
+	for offset := range 3 {
+		// Only compare base64 characters whose bits all come from the canary.
+		form := encodeAligned(base64.StdEncoding, canary, offset, true)
+		if form != "" && strings.Contains(field, form) {
+			return true
+		}
+	}
+	return false
+}
 
 // corpusStruct contains plain fields and a byte slice.
 type corpusStruct struct {
@@ -169,4 +211,26 @@ func runAttrMode(t *testing.T, c *corpusCase, r *Redactor, input string) string 
 		t.Fatal(err)
 	}
 	return out.String()
+}
+
+func TestCorpusByteFieldContains(t *testing.T) {
+	t.Parallel()
+	const canary = "synthetic-byte-canary"
+	if !corpusByteFieldContains("prefix "+canary, canary) {
+		t.Error("missed raw byte content")
+	}
+	for offset := range 3 {
+		body := strings.Repeat("x", offset) + canary + "tail"
+		encoded := base64.StdEncoding.EncodeToString([]byte(body))
+		if !corpusByteFieldContains(encoded, canary) {
+			t.Errorf("missed complete base64 at alignment %d", offset)
+		}
+		if !corpusByteFieldContains("field: "+encoded, canary) {
+			t.Errorf("missed embedded base64 at alignment %d", offset)
+		}
+	}
+	safe := base64.StdEncoding.EncodeToString([]byte("public content"))
+	if corpusByteFieldContains(safe, canary) {
+		t.Error("matched unrelated base64")
+	}
 }

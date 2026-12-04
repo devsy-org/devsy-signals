@@ -25,6 +25,8 @@ A placeholder has the form `{{function:argument}}`. The harness expands nested p
 
 The canary check covers raw text, Go quoting, both JSON HTML escape settings, URL query and path escaping, and padded and unpadded base64 with both alphabets. For seeded cuts, start with a 32-bit state of 1. For each draw, compute `state = state * 1664525 + 1013904223` modulo 2^32, then `offset = state % (len(input) + 1)`.
 
+For a top-level `bytes` value serialized as a JSON string, the Go harness also checks the unquoted field and its decoded standard base64 bytes. It checks the base64 substring determined only by the canary at all three byte alignments, even when the surrounding field is not valid base64.
+
 ## Modes
 
 `redact` calls `Redact`. `diagnostic` uses the Go test-only folded-header mode. `stream` and `stream_plain` exercise the private diagnostic and plain stream modes. Every chunk plan must match one write of the whole input byte for byte. The test helper also exercises registered values with the private stream implementation. This does not expose a public streaming API or change its constructor restrictions.

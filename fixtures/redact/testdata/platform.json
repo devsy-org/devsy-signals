@@ -538,7 +538,8 @@
     },
     "must_not_contain": [
       "{{canary:by5}}"
-    ]
+    ],
+    "expect": "\"{\\\"token\\\":{{stars:3}}\""
   },
   {
     "rule": "platform",
@@ -600,7 +601,8 @@
     },
     "must_not_contain": [
       "{{canary:by7}}"
-    ]
+    ],
+    "expect": "\"\\u0001\\u0002{{stars:3}}\""
   },
   {
     "rule": "platform",
