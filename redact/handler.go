@@ -11,6 +11,14 @@ import (
 // output of stock *slog.JSONHandler and *slog.TextHandler without ReplaceAttr.
 // A downstream ReplaceAttr or custom handler can reformat output beyond
 // what NewHandler can verify. Wrap before binding any attributes or groups.
+//
+// The guard can rename a JSON key when its HTML-escaped form matches a
+// registered value, even if the handler does not emit that form. It can mask
+// a Text value when its JSON list form matches a registered value. It can
+// omit a safe Text child under a group name containing whitespace when the
+// quoted group prefix matches a registered value. Each case errs toward
+// redaction and never toward disclosure.
+//
 // A record is withheld only if its message and every fallback, including
 // the default mask and the empty message, fail the guard.
 // Record time, level and program counter pass through as metadata. Downstream
