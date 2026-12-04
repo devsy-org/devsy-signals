@@ -439,7 +439,7 @@ func (s *jsonSanitizer) scalar(value any) any {
 }
 
 func (r *Redactor) sanitizeString(value string) string {
-	if r.matchesString(value) {
+	if len(value) <= maxOneShotBytes && r.matchesString(value) {
 		return r.Mask()
 	}
 	return r.Redact(value)

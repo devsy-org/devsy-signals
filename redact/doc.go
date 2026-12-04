@@ -163,6 +163,16 @@
 //
 // # Budgets
 //
+// Redact accepts inputs through 1 MiB as before. Larger inputs with no
+// registered values use bounded batches only for plain lines up to 64 KiB
+// containing ASCII letters, digits, spaces, and tabs. Batches end at a line
+// break or the end of the input. Other large inputs, including JSON documents
+// and scalars, quoted text, private key blocks, and overlong lines, return one
+// mask. The same applies if folded header processing is enabled, the mask
+// exceeds 64 bytes, or the batched output would exceed the input size.
+// RedactField applies the same bound before checking a non-credential field
+// for registered values.
+//
 // SanitizeJSON reads at most 256 KiB. Input over that size, a document with
 // more than 65,536 values (commas, brackets and braces outside strings), more
 // than 16,384 object members (colons outside strings) or one nested deeper than
@@ -296,9 +306,10 @@
 // search is exhaustive.
 //
 // The two searches above call SanitizeJSON, whose input limit is 256 KiB.
-// One-shot Redact has no input limit: text that is not JSON takes the plain
-// text path with no size check. The input for this figure is about 1 MiB, the
-// JSON string of 43,690 words of "lorem ipsum " (the most that fits), with one
+// One-shot Redact and non-credential RedactField values use the existing
+// scanner paths through 1 MiB. Above that size they use bounded plain-text
+// batches or return one mask. This example was about 1 MiB: a JSON string
+// of 43,690 words of "lorem ipsum " (the most that fits), with one
 // registered value, wrapped in 17 rounds of json.Marshal: 1,048,566 bytes,
 // which Redact returns unchanged. With masks of 63, 64 and 65 bytes of <,
 // one-shot Redact allocated 164.6, 164.7 and 166.1 MiB on Go 1.27.4 and 169.8,
