@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"log/slog"
 	"math"
 	"reflect"
 	"strconv"
@@ -21,6 +22,7 @@ type valueWalk struct {
 	active                [maxValueDepth]valueIdentity
 	inputLeft, outputLeft int
 	preflight             bool
+	decodedJSON           bool
 }
 
 type valueIdentity struct {
@@ -63,7 +65,7 @@ func (w *valueWalk) exhausted() bool {
 }
 
 func (w *valueWalk) walk(v reflect.Value, depth int) any {
-	if depth > 0 {
+	if depth > 0 && !w.decodedJSON {
 		w.inputLeft -= valueNodeCost
 	}
 	if w.exhausted() {
@@ -78,10 +80,14 @@ func (w *valueWalk) walk(v reflect.Value, depth int) any {
 		}
 		return w.number(nil, "null")
 	}
-	if depth >= maxValueDepth || !w.enter(v, depth) {
+	if !w.allowsValue(v, depth) {
 		return w.placeholder(v)
 	}
 	return w.walkKnown(v, depth)
+}
+
+func (w *valueWalk) allowsValue(v reflect.Value, depth int) bool {
+	return w.decodedJSON || (depth < maxValueDepth && w.enter(v, depth))
 }
 
 func (w *valueWalk) walkKnown(v reflect.Value, depth int) any {
@@ -89,6 +95,12 @@ func (w *valueWalk) walkKnown(v reflect.Value, depth int) any {
 	switch {
 	case typ.Implements(reflect.TypeFor[error]()):
 		return w.placeholder(v)
+	case typ == reflect.TypeFor[slog.Value]():
+		value, _ := reflect.TypeAssert[slog.Value](v)
+		return w.slogValue(value, depth)
+	case typ == reflect.TypeFor[slog.Attr]():
+		attr, _ := reflect.TypeAssert[slog.Attr](v)
+		return w.slogAttrs([]slog.Attr{attr}, depth)
 	case typ == reflect.TypeFor[json.Number]():
 		return w.jsonNumber(v.String())
 	default:
@@ -102,6 +114,12 @@ func (w *valueWalk) walkKind(v reflect.Value, depth int) any {
 		return w.text(v.String(), depth)
 	case reflect.Pointer:
 		return w.walk(v.Elem(), depth+1)
+	case reflect.Map:
+		return w.mapping(v, depth)
+	case reflect.Struct:
+		return w.structure(v, depth)
+	case reflect.Array, reflect.Slice:
+		return w.sequence(v, depth)
 	default:
 		return w.scalar(v)
 	}
@@ -165,18 +183,22 @@ func (w *valueWalk) float(v reflect.Value) any {
 	if math.IsNaN(number) || math.IsInf(number, 0) {
 		return w.placeholder(v)
 	}
-	w.outputLeft -= 24 // JSON can use fixed point where FormatFloat uses exponents.
+	var value any = number
 	if v.Kind() == reflect.Float32 {
-		return w.number(float32(number), strconv.FormatFloat(number, 'g', -1, 32))
+		value = float32(number)
 	}
-	return w.number(number, strconv.FormatFloat(number, 'g', -1, 64))
+	if w.redactor.ContainsValue(strconv.FormatFloat(number, 'g', -1, v.Type().Bits())) {
+		return w.addString(w.redactor.valueMask())
+	}
+	raw, _ := json.Marshal(value)
+	return w.number(value, string(raw))
 }
 
 func (w *valueWalk) jsonNumber(value string) any {
 	if !w.takeText(len(value)) || w.preflight {
 		return nil
 	}
-	if !validJSONNumber(value) {
+	if !w.decodedJSON && !validJSONNumber(value) {
 		return w.renderText(value)
 	}
 	return w.number(json.Number(value), value)
