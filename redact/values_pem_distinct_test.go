@@ -2,7 +2,9 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,33 +60,73 @@ func assertPEMPublicParity(t *testing.T, r *Redactor, members string, natural bo
 
 func assertPEMNaturalMember(t *testing.T, want, got map[string]string, naturalValue string) {
 	t.Helper()
-	if got[defaultMask] != naturalValue {
-		t.Fatal("private output did not retain the original member")
-	}
-	delete(got, defaultMask)
-	if !maps.Equal(pemTestMaskedValues(got), pemTestMaskedValues(want)) {
-		t.Error("private and public output have different masked members")
-	}
-	for key, value := range want {
-		actual, ok := got[key]
-		if !isPEMTestMasked(key, value) && (!ok || actual != value) {
-			t.Errorf("private output did not preserve public non-mask member %q", key)
-		}
+	if mismatch := pemNaturalMemberMismatch(want, got, naturalValue); mismatch != "" {
+		t.Error(mismatch)
 	}
 }
 
-func pemTestMaskedValues(out map[string]string) map[string]int {
+func pemNaturalMemberMismatch(want, got map[string]string, naturalValue string) string {
+	if got[defaultMask] != naturalValue {
+		return "private output did not retain the original member"
+	}
+	for key, value := range want {
+		actual, ok := got[key]
+		if !isPEMTestAlias(key) && (!ok || actual != value) {
+			return fmt.Sprintf("private output did not preserve public member %q", key)
+		}
+	}
+	private := maps.Clone(got)
+	delete(private, defaultMask)
+	if !maps.Equal(pemTestAliasValues(private), pemTestAliasValues(want)) {
+		return "private and public output have different generated members"
+	}
+	return ""
+}
+
+func TestPEMNaturallyNamedMemberRejectsRenamedRedactedValue(t *testing.T) {
+	t.Parallel()
+	const naturalValue = "natural-name"
+	want := map[string]string{defaultMask: "second kept", "a": defaultMask, "b": defaultMask}
+	got := map[string]string{
+		defaultMask:        naturalValue,
+		defaultMask + "_1": "second kept",
+		"a":                defaultMask,
+		"b":                defaultMask,
+	}
+	if mismatch := pemNaturalMemberMismatch(want, got, naturalValue); mismatch != "" {
+		t.Fatal(mismatch)
+	}
+	got[defaultMask+"_2"] = got["a"]
+	delete(got, "a")
+	if mismatch := pemNaturalMemberMismatch(
+		want,
+		got,
+		naturalValue,
+	); mismatch != `private output did not preserve public member "a"` {
+		t.Fatalf("renamed public member: unexpected comparison result %q", mismatch)
+	}
+}
+
+func pemTestAliasValues(out map[string]string) map[string]int {
 	counts := make(map[string]int)
 	for key, value := range out {
-		if isPEMTestMasked(key, value) {
+		if isPEMTestAlias(key) {
 			counts[value]++
 		}
 	}
 	return counts
 }
 
-func isPEMTestMasked(key, value string) bool {
-	return value == defaultMask || key == defaultMask || strings.HasPrefix(key, defaultMask+"_")
+func isPEMTestAlias(key string) bool {
+	if key == defaultMask {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(key, defaultMask+"_")
+	if !ok {
+		return false
+	}
+	n, err := strconv.Atoi(suffix)
+	return err == nil && n > 0 && strconv.Itoa(n) == suffix
 }
 
 func TestValueJSONBytesPEMNestedCutoffs(t *testing.T) {
