@@ -116,6 +116,40 @@ func TestRedactValueChecksOverflowFallback(t *testing.T) {
 	}
 }
 
+func TestRedactValueChecksRawConfiguredMask(t *testing.T) {
+	t.Parallel()
+	const fixture = "<synthetic>"
+	const mask = `\u003csynthetic\u003e`
+	r := New(Options{Mask: mask, Values: []string{fixture, "42", "truncated"}})
+	if !r.ContainsValue(mask) {
+		t.Fatal("expected the raw configured mask to match the escaped fixture")
+	}
+	for _, check := range []struct {
+		name  string
+		input any
+		want  any
+	}{
+		{"scalar", 42, defaultMask},
+		{"raw overflow", strings.Repeat("x", maxValueBytes+1), valueOverflow(defaultMask)},
+	} {
+		if got := r.redactValue(check.input); got != check.want {
+			t.Errorf("%s: expected safe default mask, got %T %q", check.name, got, got)
+		}
+	}
+}
+
+func TestRedactValueChecksRawReplacementAfterEncodedMatch(t *testing.T) {
+	t.Parallel()
+	r := New(Options{
+		Mask:   `\u003csynthetic\u003e`,
+		Values: []string{"<synthetic>", `"[truncated 65536 bytes]"`},
+	})
+	input := json.Number(strings.Repeat("1", maxValueBytes+1))
+	if got := r.redactValue(input); got != valueOverflow(defaultMask) {
+		t.Errorf("preflight: expected the safe default fallback, got %T %q", got, got)
+	}
+}
+
 func TestRedactValueSignalsOmissionWhenNoSafeFallbackFits(t *testing.T) {
 	t.Parallel()
 	r := New(Options{Mask: "configured", Values: []string{`"`}})

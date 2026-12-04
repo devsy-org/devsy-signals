@@ -94,11 +94,11 @@ func (r *Redactor) redactBounded(text string) any {
 }
 
 func (r *Redactor) guardComposite(value any) any {
-	if r == nil || r.matcher == nil || !r.unsafeValueEncoding(value) {
+	if r == nil || r.matcher == nil || !r.unsafeValue(value) {
 		return value
 	}
 	for _, mask := range []string{r.valueMask(), defaultMask} {
-		if r.unsafeValueEncoding(mask) {
+		if r.unsafeValue(mask) {
 			continue
 		}
 		if _, overflow := value.(valueOverflow); overflow {
@@ -109,8 +109,22 @@ func (r *Redactor) guardComposite(value any) any {
 	return valueOmitted{}
 }
 
-func (r *Redactor) unsafeValueEncoding(value any) bool {
+func (r *Redactor) unsafeValue(value any) bool {
+	if r.ContainsValue(rawValueText(value)) {
+		return true
+	}
 	encoded, err := json.Marshal(value)
 	return err != nil || r.ContainsValue(string(encoded)) ||
 		r.unsafeUnescapedJSON(value, string(encoded), r.ContainsValue)
+}
+
+func rawValueText(value any) string {
+	switch value := value.(type) {
+	case string:
+		return value
+	case valueOverflow:
+		return string(value)
+	default:
+		return ""
+	}
 }
