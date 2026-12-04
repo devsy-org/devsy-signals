@@ -162,7 +162,13 @@ func TestWithSiblingsKeepTheirOwnBudget(t *testing.T) {
 // TotalAlloc is process wide, so the allocation tests run serially.
 //
 //nolint:paralleltest // allocation counters are per process
-func TestWithGroupAllocationDoesNotGrowWithTheCount(t *testing.T) {
+func TestGroupWalkAllocationsStayBounded(t *testing.T) {
+	t.Run("inline depth", checkGroupWalkAllocationsStayBounded)
+	t.Run("derived count", checkWithGroupAllocations)
+}
+
+func checkWithGroupAllocations(t *testing.T) {
+	t.Helper()
 	sizes := []int{1024, 4096, 16384}
 	used := make([]uint64, len(sizes))
 	for i, size := range sizes {

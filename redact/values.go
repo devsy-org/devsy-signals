@@ -23,7 +23,7 @@ type valueWalk struct {
 	inputLeft, outputLeft int
 	preflight             bool
 	decodedJSON           bool
-	stockSlog             bool
+	stockSlogMask         string
 }
 
 type valueIdentity struct {
@@ -40,19 +40,19 @@ type valueOmitted struct{}
 // rendering methods. Unsupported values, cycles and deep nesting are replaced
 // with type placeholders. Oversized values are truncated.
 func (r *Redactor) redactValue(v any) any {
-	return r.guardComposite(r.walkValue(v, maxValueBytes))
+	return r.guardComposite(r.walkValue(v, maxValueBytes, ""))
 }
 
-func (r *Redactor) walkValue(v any, scratch int) any {
+func (r *Redactor) walkValue(v any, scratch int, stockSlogMask string) any {
 	w := valueWalk{
-		redactor:   r,
-		inputLeft:  maxValueBytes,
-		outputLeft: scratch,
-		stockSlog:  scratch == slogRenderScratch,
+		redactor:      r,
+		inputLeft:     maxValueBytes,
+		outputLeft:    scratch,
+		stockSlogMask: stockSlogMask,
 	}
 	result := w.checked(reflect.ValueOf(v), 0)
 	if w.exhausted() {
-		return r.valueMarker(maxValueBytes)
+		return r.valueMarkerWith(maxValueBytes, w.mask)
 	}
 	return result
 }
@@ -198,7 +198,7 @@ func (w *valueWalk) float(v reflect.Value) any {
 		value = float32(number)
 	}
 	if w.redactor.ContainsValue(strconv.FormatFloat(number, 'g', -1, v.Type().Bits())) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	raw, _ := json.Marshal(value)
 	return w.number(value, string(raw))
@@ -221,7 +221,7 @@ func validJSONNumber(value string) bool {
 
 func (w *valueWalk) number(value any, text string) any {
 	if w.redactor.ContainsValue(text) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	w.outputLeft -= len(text)
 	return value

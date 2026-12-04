@@ -74,6 +74,23 @@ func (w *attrWalk) safeWire(value slog.Value) bool {
 	return len(encoded) != 0 && len(encoded) <= maxValueBytes && !w.redactor.ContainsValue(encoded)
 }
 
+func (w *attrWalk) configuredSlogMask() string {
+	if w.wire.mode == slogCustom {
+		return w.redactor.valueMask()
+	}
+	mask := w.redactor.Mask()
+	if mask == defaultMask {
+		return mask
+	}
+	if len(mask) <= maxValueBytes {
+		mask = strings.ToValidUTF8(mask, utf8Replacement)
+		if len(mask) <= maxValueBytes && w.safeWire(slog.StringValue(mask)) {
+			return mask
+		}
+	}
+	return defaultMask
+}
+
 func (w *attrWalk) slogText(text string) any {
 	if w.wire.mode == slogCustom {
 		return w.redactor.redactBounded(text)
@@ -89,23 +106,31 @@ func (w *attrWalk) slogText(text string) any {
 			}
 		}
 	}
-	return w.redactor.valueMarker(len(text))
+	return w.redactor.valueMarkerWith(len(text), w.configuredSlogMask)
 }
 
 func (w *attrWalk) guardValue(value any) (slog.Value, bool) {
-	if safe, ok := safeSlogValue(w.redactor.guardComposite(value)); ok && w.safeWire(safe) {
+	if safe, ok := w.checkedSlogValue(value); ok {
 		return safe, true
 	}
 	return w.maskValue(value)
 }
 
+func (w *attrWalk) checkedSlogValue(value any) (slog.Value, bool) {
+	safe, ok := safeSlogValue(value)
+	if !ok || (w.redactor != nil && w.redactor.matcher != nil && w.redactor.unsafeValue(value)) {
+		return slog.Value{}, false
+	}
+	return safe, w.safeWire(safe)
+}
+
 func (w *attrWalk) maskValue(value any) (slog.Value, bool) {
-	for _, mask := range [...]string{w.redactor.valueMask(), defaultMask} {
+	for _, mask := range [...]string{w.configuredSlogMask(), defaultMask} {
 		var candidate any = mask
 		if _, overflow := value.(valueOverflow); overflow {
 			candidate = valueOverflow(mask)
 		}
-		if safe, ok := safeSlogValue(w.redactor.guardComposite(candidate)); ok && w.safeWire(safe) {
+		if safe, ok := w.checkedSlogValue(candidate); ok {
 			return safe, true
 		}
 	}
@@ -114,7 +139,7 @@ func (w *attrWalk) maskValue(value any) (slog.Value, bool) {
 
 func (w *attrWalk) message(text string) (string, bool) {
 	result := w.slogText(text)
-	for _, choice := range [...]any{result, w.redactor.valueMask(), defaultMask, ""} {
+	for _, choice := range [...]any{result, w.configuredSlogMask(), defaultMask, ""} {
 		msg, ok := slogName(choice)
 		if ok && !w.redactor.ContainsValue(msg) && w.safeWire(slog.StringValue(msg)) {
 			return msg, true

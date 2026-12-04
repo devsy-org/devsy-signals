@@ -40,7 +40,7 @@ func (w *valueWalk) text(text string, depth int) any {
 		return nil
 	}
 	if w.decodedJSON && w.redactor.matchesString(text) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	return w.renderText(text)
 }
@@ -49,13 +49,20 @@ func (w *valueWalk) rootValueText(text string) any {
 	if w.preflight {
 		return nil
 	}
-	if !w.stockSlog {
+	if w.stockSlogMask == "" {
 		return w.redactor.redactBounded(text)
 	}
 	if len(text) > maxValueBytes {
-		return w.redactor.valueMarker(len(text))
+		return w.redactor.valueMarkerWith(len(text), w.mask)
 	}
 	return w.renderText(text)
+}
+
+func (w *valueWalk) mask() string {
+	if w.stockSlogMask != "" {
+		return w.stockSlogMask
+	}
+	return w.redactor.valueMask()
 }
 
 func (w *valueWalk) renderText(text string) any {
@@ -116,9 +123,13 @@ func (r *Redactor) valueMask() string {
 }
 
 func (r *Redactor) valueMarker(omitted int) valueOverflow {
+	return r.valueMarkerWith(omitted, r.valueMask)
+}
+
+func (r *Redactor) valueMarkerWith(omitted int, mask func() string) valueOverflow {
 	marker := "[truncated " + strconv.Itoa(omitted) + " bytes]"
 	if r.ContainsValue(marker) {
-		return valueOverflow(r.valueMask())
+		return valueOverflow(mask())
 	}
 	return valueOverflow(marker)
 }

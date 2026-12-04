@@ -24,12 +24,18 @@ func newAttrWalk(ctx context.Context, r *Redactor, mode slogFormat, left int) *a
 
 func (w *attrWalk) exhausted() slogMember {
 	w.marked = true
-	key, keyOK := w.redactAttrName(exhaustedKey, true)
+	member := w.exhaustedName()
 	value, valueOK := w.maskValue(nil)
-	if !keyOK || !valueOK {
+	if !member.present || !valueOK {
 		return slogMember{}
 	}
-	return slogMember{name: key, value: value, generated: true, present: true}
+	member.value = value
+	return member
+}
+
+func (w *attrWalk) exhaustedName() slogMember {
+	key, ok := w.redactAttrName(exhaustedKey, true)
+	return slogMember{name: key, generated: true, present: ok}
 }
 
 func (w *attrWalk) visit() bool {
@@ -38,14 +44,13 @@ func (w *attrWalk) visit() bool {
 }
 
 func (w *attrWalk) redactAttrName(name string, whole bool) (string, bool) {
-	result := w.redactor.valueMask()
 	if !whole || len(name) > maxValueBytes || !w.redactor.ContainsValue(name) {
 		safe, ok := slogName(w.redactor.guardComposite(w.slogText(name)))
 		if ok && w.safeName(safe) {
 			return safe, true
 		}
 	}
-	for _, mask := range [...]string{result, defaultMask} {
+	for _, mask := range [...]string{w.configuredSlogMask(), defaultMask} {
 		if w.safeName(mask) {
 			return mask, true
 		}
@@ -95,9 +100,9 @@ func (w *attrWalk) redactSlogAny(value any) any {
 	if w.wire.mode == slogCustom {
 		return w.redactor.redactValue(value)
 	}
-	result := w.redactor.walkValue(value, slogRenderScratch)
+	result := w.redactor.walkValue(value, slogRenderScratch, w.configuredSlogMask())
 	if safe, ok := safeSlogValue(result); ok && len(w.wire.encode(safe)) > maxValueBytes {
-		return w.redactor.valueMarker(maxValueBytes)
+		return w.redactor.valueMarkerWith(maxValueBytes, w.configuredSlogMask)
 	}
 	return result
 }

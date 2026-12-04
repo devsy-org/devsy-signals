@@ -191,8 +191,8 @@ func TestGroupDepthBoundary(t *testing.T) {
 	}
 }
 
-func TestGroupWalkAllocationsStayBounded(t *testing.T) {
-	t.Parallel()
+func checkGroupWalkAllocationsStayBounded(t *testing.T) {
+	t.Helper()
 	shallow, deep := groupChain(maxValueDepth+1), groupChain(16000)
 	for name, call := range attrPaths(t, New(Options{})) {
 		small := attrAllocationCount(call, shallow)
