@@ -112,13 +112,13 @@
     "name": "base64 std padded",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{b64:{{canary:b64}}>>>???}} done",
+    "input": "blob={{b64:{{canary:b64}}>>>???x}} done",
     "registered": [
-      "{{canary:b64}}>>>???"
+      "{{canary:b64}}>>>???x"
     ],
     "must_not_contain": [
-      "{{canary:b64}}>>>???",
-      "{{b64:{{canary:b64}}>>>???}}"
+      "{{canary:b64}}>>>???x",
+      "{{b64:{{canary:b64}}>>>???x}}"
     ],
     "must_contain": [
       "done"
@@ -128,13 +128,13 @@
     "name": "base64 std unpadded",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{b64raw:{{canary:b64}}>>>???}} done",
+    "input": "blob={{b64raw:{{canary:b64}}>>>???x}} done",
     "registered": [
-      "{{canary:b64}}>>>???"
+      "{{canary:b64}}>>>???x"
     ],
     "must_not_contain": [
-      "{{canary:b64}}>>>???",
-      "{{b64raw:{{canary:b64}}>>>???}}"
+      "{{canary:b64}}>>>???x",
+      "{{b64raw:{{canary:b64}}>>>???x}}"
     ],
     "must_contain": [
       "done"
@@ -144,13 +144,13 @@
     "name": "base64 url padded",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{b64u:{{canary:b64}}>>>???}} done",
+    "input": "blob={{b64u:{{canary:b64}}>>>???x}} done",
     "registered": [
-      "{{canary:b64}}>>>???"
+      "{{canary:b64}}>>>???x"
     ],
     "must_not_contain": [
-      "{{canary:b64}}>>>???",
-      "{{b64u:{{canary:b64}}>>>???}}"
+      "{{canary:b64}}>>>???x",
+      "{{b64u:{{canary:b64}}>>>???x}}"
     ],
     "must_contain": [
       "done"
@@ -160,13 +160,13 @@
     "name": "base64 url unpadded",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{b64uraw:{{canary:b64}}>>>???}} done",
+    "input": "blob={{b64uraw:{{canary:b64}}>>>???x}} done",
     "registered": [
-      "{{canary:b64}}>>>???"
+      "{{canary:b64}}>>>???x"
     ],
     "must_not_contain": [
-      "{{canary:b64}}>>>???",
-      "{{b64uraw:{{canary:b64}}>>>???}}"
+      "{{canary:b64}}>>>???x",
+      "{{b64uraw:{{canary:b64}}>>>???x}}"
     ],
     "must_contain": [
       "done"
@@ -176,12 +176,12 @@
     "name": "base64 std embedded at alignment 1",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{embed1:{{canary:align}}}} done",
+    "input": "blob={{embed1:{{canary:align}}>>>>>>}} done",
     "registered": [
-      "{{canary:align}}"
+      "{{canary:align}}>>>>>>"
     ],
     "must_not_contain": [
-      "{{stable1:{{canary:align}}}}"
+      "{{stable1:{{canary:align}}>>>>>>}}"
     ],
     "must_contain": [
       "done"
@@ -191,12 +191,12 @@
     "name": "base64 url embedded at alignment 1",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{embedu1:{{canary:align}}}} done",
+    "input": "blob={{embedu1:{{canary:align}}>>>>>>}} done",
     "registered": [
-      "{{canary:align}}"
+      "{{canary:align}}>>>>>>"
     ],
     "must_not_contain": [
-      "{{stableu1:{{canary:align}}}}"
+      "{{stableu1:{{canary:align}}>>>>>>}}"
     ],
     "must_contain": [
       "done"
@@ -206,12 +206,12 @@
     "name": "base64 std embedded at alignment 2",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{embed2:{{canary:align}}}} done",
+    "input": "blob={{embed2:{{canary:align}}>>>>>>}} done",
     "registered": [
-      "{{canary:align}}"
+      "{{canary:align}}>>>>>>"
     ],
     "must_not_contain": [
-      "{{stable2:{{canary:align}}}}"
+      "{{stable2:{{canary:align}}>>>>>>}}"
     ],
     "must_contain": [
       "done"
@@ -221,12 +221,12 @@
     "name": "base64 url embedded at alignment 2",
     "rule": "registered",
     "mode": "redact",
-    "input": "blob={{embedu2:{{canary:align}}}} done",
+    "input": "blob={{embedu2:{{canary:align}}>>>>>>}} done",
     "registered": [
-      "{{canary:align}}"
+      "{{canary:align}}>>>>>>"
     ],
     "must_not_contain": [
-      "{{stableu2:{{canary:align}}}}"
+      "{{stableu2:{{canary:align}}>>>>>>}}"
     ],
     "must_contain": [
       "done"

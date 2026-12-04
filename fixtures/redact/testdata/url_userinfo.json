@@ -567,7 +567,8 @@
     ],
     "must_contain": [
       "@host/x"
-    ]
+    ],
+    "expect": "https://{{stars:3}}@host/x"
   },
   {
     "name": "tab in the password without a letter (redact)",
@@ -760,7 +761,8 @@
     ],
     "must_contain": [
       "@host/x"
-    ]
+    ],
+    "expect": "https://{{stars:3}}@host/x"
   },
   {
     "name": "tab in the password without a letter (diagnostic)",
@@ -955,7 +957,8 @@
     "must_contain": [
       "@host/x"
     ],
-    "all_splits": true
+    "all_splits": true,
+    "expect": "https://{{stars:3}}@host/x"
   },
   {
     "name": "tab in the password without a letter (stream)",
@@ -1164,7 +1167,8 @@
     "must_contain": [
       "@host/x"
     ],
-    "all_splits": true
+    "all_splits": true,
+    "expect": "https://{{stars:3}}@host/x"
   },
   {
     "name": "tab in the password without a letter (stream_plain)",

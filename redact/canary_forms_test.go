@@ -9,16 +9,20 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 )
 
 // canaryForms lists every encoding a canary must not appear in.
 func canaryForms(canary string) []string {
 	quoted := strconv.Quote(canary)
+	query, path := url.QueryEscape(canary), url.PathEscape(canary)
 	forms := []string{
 		canary,
 		quoted[1 : len(quoted)-1],
-		url.QueryEscape(canary),
-		url.PathEscape(canary),
+		query,
+		path,
+		lowerPercent(query),
+		lowerPercent(path),
 		base64.StdEncoding.EncodeToString([]byte(canary)),
 		base64.RawStdEncoding.EncodeToString([]byte(canary)),
 		base64.URLEncoding.EncodeToString([]byte(canary)),
@@ -35,4 +39,17 @@ func canaryForms(canary string) []string {
 	}
 	sort.Strings(forms)
 	return slices.Compact(forms)
+}
+
+func TestCanaryFormsKeepsCaseOutsidePercentEscapes(t *testing.T) {
+	t.Parallel()
+	forms := canaryForms("A/B?")
+	for _, want := range []string{"A%2FB%3F", "A%2fB%3f"} {
+		if !slices.Contains(forms, want) {
+			t.Errorf("missing case-preserving URL form %q", want)
+		}
+	}
+	if slices.Contains(forms, "a%2fb%3f") {
+		t.Error("URL form lowercased characters outside escapes")
+	}
 }

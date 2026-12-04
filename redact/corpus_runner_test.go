@@ -97,6 +97,12 @@ func runCorpusCase(t *testing.T, c *corpusCase) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.ExpectInput {
+		if c.Expect != nil {
+			t.Fatal("expect and expect_input are mutually exclusive")
+		}
+		c.Expect = &input
+	}
 	mode := c.Mode
 	if mode == "" {
 		mode = "redact"
@@ -122,6 +128,11 @@ func checkCorpusOutput(t *testing.T, c *corpusCase, output string) {
 	for _, want := range c.MustContain {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lost %q\noutput: %s", want, clip(output))
+		}
+	}
+	for _, want := range c.MustAppearOnce {
+		if count := strings.Count(output, want); count != 1 {
+			t.Errorf("output contains %q %d times, want once", want, count)
 		}
 	}
 	checkCorpusShape(t, c, output)

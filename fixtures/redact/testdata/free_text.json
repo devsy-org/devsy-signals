@@ -9,7 +9,8 @@
     ],
     "must_contain": [
       "retry"
-    ]
+    ],
+    "expect": "upstream said bearer:{{stars:3}} retry"
   },
   {
     "name": "bearer colon (diagnostic)",
@@ -21,7 +22,8 @@
     ],
     "must_contain": [
       "retry"
-    ]
+    ],
+    "expect": "upstream said bearer:{{stars:3}} retry"
   },
   {
     "name": "Bearer space (redact)",
@@ -33,7 +35,8 @@
     ],
     "must_contain": [
       "retry"
-    ]
+    ],
+    "expect": "upstream said Bearer {{stars:3}} retry"
   },
   {
     "name": "Bearer space (diagnostic)",
@@ -45,7 +48,8 @@
     ],
     "must_contain": [
       "retry"
-    ]
+    ],
+    "expect": "upstream said Bearer {{stars:3}} retry"
   },
   {
     "name": "password colon space (redact)",

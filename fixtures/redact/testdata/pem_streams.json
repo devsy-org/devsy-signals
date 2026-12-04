@@ -503,7 +503,8 @@
     "input": "-----END RSA PRIVATE KEY-----\nplain\n",
     "must_contain": [
       "plain\n"
-    ]
+    ],
+    "expect_input": true
   },
   {
     "name": "end label without a begin is kept (stream_plain)",
@@ -513,7 +514,8 @@
     "input": "-----END RSA PRIVATE KEY-----\nplain\n",
     "must_contain": [
       "plain\n"
-    ]
+    ],
+    "expect_input": true
   },
   {
     "name": "empty body block is unterminated (stream)",
@@ -568,7 +570,8 @@
     "must_contain": [
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
-    ]
+    ],
+    "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
     "name": "empty body block is unterminated (stream_plain)",
@@ -623,7 +626,8 @@
     "must_contain": [
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
-    ]
+    ],
+    "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
     "name": "pgp closed block (stream)",
@@ -721,7 +725,8 @@
     "must_contain": [
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
-    ]
+    ],
+    "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
     "name": "pgp public key block is kept (stream)",
@@ -840,7 +845,8 @@
     "must_contain": [
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
-    ]
+    ],
+    "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
     "name": "pgp public key block is kept (stream_plain)",

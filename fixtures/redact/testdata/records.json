@@ -93,7 +93,8 @@
     "must_contain": [
       "public head\n",
       "public tail"
-    ]
+    ],
+    "expect": "public head\n[1,\n{\"Cookie\":\"{{stars:3}}\"}]\npublic tail"
   },
   {
     "name": "array of objects over several lines",
@@ -106,7 +107,8 @@
     ],
     "must_contain": [
       "\"id\": 1"
-    ]
+    ],
+    "expect": "[\n  {\"id\": 1},\n  {\"password\": \"{{stars:3}}\"}\n]\n"
   },
   {
     "name": "JSON record with LF line ends",
@@ -174,7 +176,8 @@
     ],
     "must_contain": [
       "public tail\n"
-    ]
+    ],
+    "expect": "\"{{stars:3}}\"\npublic tail\n"
   },
   {
     "name": "record with an unterminated string is masked through its line only",
@@ -187,7 +190,8 @@
     ],
     "must_contain": [
       "public tail\n"
-    ]
+    ],
+    "expect": "\"{{stars:3}}\"\npublic tail\n"
   },
   {
     "name": "invalid bracketed record is masked and the next line is kept",

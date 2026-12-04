@@ -250,7 +250,8 @@
         65537
       ]
     ],
-    "all_splits": true
+    "all_splits": true,
+    "expect": "\"{{stars:3}}\"\n{\"Cookie\":\"{{stars:3}}\"}\npublic tail\n"
   },
   {
     "name": "overflow record that never closes",
@@ -296,22 +297,25 @@
         65537
       ]
     ],
-    "all_splits": true
+    "all_splits": true,
+    "expect": "\"{{stars:3}}\"\nsafe after\n"
   },
   {
     "name": "record at the bound is kept",
     "rule": "bounds",
-    "mode": "redact",
+    "mode": "stream",
     "generate": {
       "prefix": "{\"pad\":\"",
       "pad": "a",
-      "bytes": 65524,
+      "bytes": 65526,
       "suffix": "\"}"
     },
     "must_contain": [
       "\"pad\":\"aaaa"
     ],
-    "valid_json": true
+    "valid_json": true,
+    "expect_input": true,
+    "splits": [[65535],[65535,65536]]
   },
   {
     "name": "bracketed progress text over the bound keeps later lines (LF)",
@@ -497,6 +501,7 @@
         65537
       ]
     ],
-    "all_splits": true
+    "all_splits": true,
+    "expect": "\"{{stars:3}}\"\nafter line\n"
   }
 ]

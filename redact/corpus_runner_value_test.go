@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,25 +15,37 @@ import (
 
 func checkCorpusByteOutput(t *testing.T, c *corpusCase, output string) {
 	t.Helper()
-	if c.Mode != corpusValueMode || len(c.MustNotContain) == 0 {
+	if (c.Mode != corpusValueMode && c.Mode != "attr") || len(c.MustNotContain) == 0 {
 		return
 	}
-	spec, err := parseValueSpec(c.Value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if spec.Type != "bytes" {
-		return
-	}
-	var field string
-	if json.Unmarshal([]byte(output), &field) != nil {
-		return
+	var value any
+	if err := json.Unmarshal([]byte(output), &value); err != nil {
+		t.Fatalf("invalid corpus JSON output: %v", err)
 	}
 	for _, canary := range c.MustNotContain {
-		if corpusByteFieldContains(field, canary) {
+		if corpusJSONContains(value, canary) {
 			t.Errorf("canary %q leaked in the JSON byte value", canary)
 		}
 	}
+}
+
+func corpusJSONContains(value any, canary string) bool {
+	switch v := value.(type) {
+	case string:
+		return corpusByteFieldContains(v, canary)
+	case []any:
+		return slices.ContainsFunc(
+			v,
+			func(child any) bool { return corpusJSONContains(child, canary) },
+		)
+	case map[string]any:
+		for _, child := range v {
+			if corpusJSONContains(child, canary) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func corpusByteFieldContains(field, canary string) bool {
@@ -232,5 +245,22 @@ func TestCorpusByteFieldContains(t *testing.T) {
 	safe := base64.StdEncoding.EncodeToString([]byte("public content"))
 	if corpusByteFieldContains(safe, canary) {
 		t.Error("matched unrelated base64")
+	}
+}
+
+func TestCorpusJSONContainsNestedByteField(t *testing.T) {
+	t.Parallel()
+	const canary = "synthetic-nested-canary"
+	encoded := base64.StdEncoding.EncodeToString([]byte("x" + canary + "tail"))
+	var output any
+	data := []byte(`{"nested":[{"body":"` + encoded + `"}]}`)
+	if err := json.Unmarshal(data, &output); err != nil {
+		t.Fatal(err)
+	}
+	if !corpusJSONContains(output, canary) {
+		t.Error("missed encoded bytes in a nested JSON string")
+	}
+	if corpusJSONContains(output, "another-canary") {
+		t.Error("matched an absent canary")
 	}
 }
