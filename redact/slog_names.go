@@ -70,7 +70,7 @@ func (s slogScope) textConflict(member slogMember, name string) bool {
 }
 
 func (s slogScope) aliasHistory(member slogMember) (map[string]int, string) {
-	if s.text != nil && !member.group {
+	if s.text != nil {
 		if path, ok := textSlogPath(s.path, member.name); ok {
 			return s.text.suffixes, path
 		}
@@ -247,8 +247,12 @@ func (w *attrWalk) claimSlogName(member slogMember, scope slogScope) (string, bo
 
 func (w *attrWalk) slogAlias(member slogMember, scope slogScope) (string, bool) {
 	history, key := scope.aliasHistory(member)
-	name, number, ok := findKeyAlias(member.name, history[key], func(number, size int) bool {
-		return number <= maxAttrNodes && w.aliasLeft > 0 && len(member.name)+size <= maxValueBytes
+	name, number, ok := findKeyAlias(member.name, history[key], func(_ int, size int) bool {
+		if w.aliasLeft == 0 || len(member.name)+size > maxValueBytes {
+			return false
+		}
+		w.aliasLeft--
+		return true
 	}, func(name string) bool { return w.fitsSlogAlias(member, scope, name) })
 	history[key] = number
 	if ok {
@@ -258,21 +262,10 @@ func (w *attrWalk) slogAlias(member slogMember, scope slogScope) (string, bool) 
 }
 
 func (w *attrWalk) fitsSlogAlias(member slogMember, scope slogScope, name string) bool {
-	if scope.names.reserved[name] || scope.conflicts(member, name) {
+	if scope.names.reserved[name] || scope.conflicts(member, name) || !w.safeName(name) {
 		return false
 	}
-	if w.safeSlogAlias(scope.path, name) {
-		return true
-	}
-	w.aliasLeft--
-	return false
-}
-
-func (w *attrWalk) safeSlogAlias(path, name string) bool {
-	if !w.safeName(name) {
-		return false
-	}
-	_, ok := w.appendPath(path, name)
+	_, ok := w.appendPath(scope.path, name)
 	return ok
 }
 

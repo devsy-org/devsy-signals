@@ -75,7 +75,10 @@ func slogWireField(raw, prefix, suffix string) string {
 }
 
 func (w *attrWalk) safeWire(value slog.Value) bool {
-	encoded := w.wire.encode(value)
+	return w.safeWireEncoding(w.wire.encode(value))
+}
+
+func (w *attrWalk) safeWireEncoding(encoded string) bool {
 	return len(encoded) != 0 && len(encoded) <= maxValueBytes && !w.redactor.ContainsValue(encoded)
 }
 
@@ -85,6 +88,7 @@ func (w *attrWalk) configuredSlogMask() string {
 
 type slogMask struct {
 	value, plain, overflow string
+	jsonCost               int
 }
 
 func (m slogMask) encoded(value slog.Value) string {
@@ -151,7 +155,7 @@ func priceSlogMask(r *Redactor, mode slogFormat, mask string) slogMask {
 		return slogMask{}
 	}
 	overflow := wire.encode(slog.AnyValue(valueOverflow(mask)))
-	return slogMask{value: mask, plain: plain, overflow: overflow}
+	return slogMask{value: mask, plain: plain, overflow: overflow, jsonCost: jsonStringLen(mask)}
 }
 
 func (w *attrWalk) slogText(text string) any {
@@ -163,6 +167,7 @@ func (w *attrWalk) slogText(text string) any {
 			text,
 			slogRenderScratch,
 			w.configuredSlogMask,
+			w.wire.mask.jsonCost,
 		); ok &&
 			len(out) <= maxValueBytes {
 			if len(w.wire.encode(slog.StringValue(out))) <= maxValueBytes {
@@ -218,11 +223,29 @@ func (w *attrWalk) message(text string) (string, bool) {
 	result := w.slogText(text)
 	for _, choice := range [...]any{result, w.configuredSlogMask(), defaultMask, ""} {
 		msg, ok := slogName(choice)
-		if ok && !w.redactor.ContainsValue(msg) && w.safeWire(slog.StringValue(msg)) {
+		if ok && w.safeSlogMessage(msg) {
 			return msg, true
 		}
 	}
 	return "", false
+}
+
+func (w *attrWalk) safeSlogMessage(msg string) bool {
+	if w.redactor.ContainsValue(msg) {
+		return false
+	}
+	encoded := w.wire.encode(slog.StringValue(msg))
+	if !w.safeWireEncoding(encoded) {
+		return false
+	}
+	switch w.wire.mode {
+	case slogJSON:
+		return !w.redactor.ContainsValue(`"msg":` + encoded)
+	case slogText:
+		return !w.redactor.ContainsValue(`msg=` + encoded)
+	default:
+		return true
+	}
 }
 
 func (w *attrWalk) safeName(name string) bool {

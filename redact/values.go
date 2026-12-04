@@ -23,7 +23,7 @@ type valueWalk struct {
 	inputLeft, outputLeft int
 	preflight             bool
 	decodedJSON           bool
-	stockSlogMask         string
+	stockSlogMask         valueTextMask
 }
 
 type valueIdentity struct {
@@ -36,14 +36,19 @@ type valueOverflow string
 
 type valueOmitted struct{}
 
+type valueTextMask struct {
+	value    string
+	jsonCost int
+}
+
 // redactValue copies known values into JSON-safe types without invoking their
 // rendering methods. Unsupported values, cycles and deep nesting are replaced
 // with type placeholders. Oversized values are truncated.
 func (r *Redactor) redactValue(v any) any {
-	return r.guardComposite(r.walkValue(v, maxValueBytes, ""))
+	return r.guardComposite(r.walkValue(v, maxValueBytes, valueTextMask{}))
 }
 
-func (r *Redactor) walkValue(v any, scratch int, stockSlogMask string) any {
+func (r *Redactor) walkValue(v any, scratch int, stockSlogMask valueTextMask) any {
 	w := valueWalk{
 		redactor:      r,
 		inputLeft:     maxValueBytes,

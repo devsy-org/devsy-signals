@@ -11,6 +11,8 @@ import (
 // output of stock *slog.JSONHandler and *slog.TextHandler without ReplaceAttr.
 // A downstream ReplaceAttr or custom handler can reformat output beyond
 // what NewHandler can verify. Wrap before binding any attributes or groups.
+// A record is withheld only if its message and every fallback, including
+// the default mask and the empty message, fail the guard.
 // Record time, level and program counter pass through as metadata. Downstream
 // errors are wrapped and returned, not logged.
 func NewHandler(next slog.Handler, r *Redactor) slog.Handler {
@@ -148,7 +150,7 @@ func (h *redactingHandler) exhaustGroup() slog.Handler {
 func (h *redactingHandler) attrWalk(ctx context.Context, left int) *attrWalk {
 	wire := newSlogWire(ctx, h.mode)
 	wire.mask = h.mask
-	return &attrWalk{redactor: h.r, wire: wire, left: left, aliasLeft: maxAttrNodes}
+	return &attrWalk{redactor: h.r, wire: wire, left: left, aliasLeft: maxAliasTries}
 }
 
 func (w *attrWalk) shaped(a slog.Attr, scope slogInputScope) slogMember {

@@ -6,6 +6,7 @@ import (
 
 const (
 	maxAttrNodes  = 1 << 14
+	maxAliasTries = 4 * (maxAttrNodes + 1)
 	maxGroupDepth = maxValueDepth
 	exhaustedKey  = "redacted"
 )
@@ -96,7 +97,8 @@ func (w *attrWalk) redactSlogAny(value any) any {
 	if w.wire.mode == slogCustom {
 		return w.redactor.redactValue(value)
 	}
-	result := w.redactor.walkValue(value, slogRenderScratch, w.configuredSlogMask())
+	mask := valueTextMask{value: w.configuredSlogMask(), jsonCost: w.wire.mask.jsonCost}
+	result := w.redactor.walkValue(value, slogRenderScratch, mask)
 	if safe, ok := safeSlogValue(result); ok && len(w.wire.encode(safe)) > maxValueBytes {
 		return w.redactor.valueMarkerWith(maxValueBytes, w.configuredSlogMask)
 	}
