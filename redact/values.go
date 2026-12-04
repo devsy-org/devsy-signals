@@ -23,6 +23,7 @@ type valueWalk struct {
 	inputLeft, outputLeft int
 	preflight             bool
 	decodedJSON           bool
+	stockSlog             bool
 }
 
 type valueIdentity struct {
@@ -39,12 +40,21 @@ type valueOmitted struct{}
 // rendering methods. Unsupported values, cycles and deep nesting are replaced
 // with type placeholders. Oversized values are truncated.
 func (r *Redactor) redactValue(v any) any {
-	w := valueWalk{redactor: r, inputLeft: maxValueBytes, outputLeft: maxValueBytes}
+	return r.guardComposite(r.walkValue(v, maxValueBytes))
+}
+
+func (r *Redactor) walkValue(v any, scratch int) any {
+	w := valueWalk{
+		redactor:   r,
+		inputLeft:  maxValueBytes,
+		outputLeft: scratch,
+		stockSlog:  scratch == slogRenderScratch,
+	}
 	result := w.checked(reflect.ValueOf(v), 0)
 	if w.exhausted() {
-		result = r.valueMarker(maxValueBytes)
+		return r.valueMarker(maxValueBytes)
 	}
-	return r.guardComposite(result)
+	return result
 }
 
 // Check the input budget before scanning any text. An early, dense field

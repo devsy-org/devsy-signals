@@ -7,14 +7,28 @@ import (
 )
 
 // NewHandler wraps next to redact log messages, attributes and group names.
-// A nil Redactor still applies credential rules.
+// A nil Redactor still applies credential rules. Byte checks use the exact
+// output of stock *slog.JSONHandler and *slog.TextHandler without ReplaceAttr.
+// A downstream ReplaceAttr or custom handler can reformat output beyond
+// what NewHandler can verify. Wrap before binding any attributes or groups.
+// Record time, level and program counter pass through as metadata. Downstream
+// errors are wrapped and returned, not logged.
 func NewHandler(next slog.Handler, r *Redactor) slog.Handler {
-	return &redactingHandler{next: next, r: r, withLeft: maxAttrNodes}
+	h := &redactingHandler{next: next, r: r, withLeft: maxAttrNodes}
+	switch next.(type) {
+	case *slog.JSONHandler:
+		h.mode = slogJSON
+	case *slog.TextHandler:
+		h.mode = slogText
+	}
+	return h
 }
 
 type redactingHandler struct {
 	next      slog.Handler
 	r         *Redactor
+	bindings  *slogBinding
+	mode      slogFormat
 	withLeft  int
 	groups    int
 	sensitive bool
@@ -26,15 +40,21 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *redactingHandler) Handle(ctx context.Context, record slog.Record) error {
-	out := slog.NewRecord(record.Time, record.Level, h.r.Redact(record.Message), record.PC)
-	walk := newAttrWalk(h.r)
+	walk := newAttrWalk(ctx, h.r, h.mode, maxAttrNodes)
+	message, ok := walk.message(record.Message)
+	if !ok {
+		return nil
+	}
+	out := slog.NewRecord(record.Time, record.Level, message, record.PC)
+	members := make([]slogMember, 0, min(record.NumAttrs(), maxAttrNodes+1))
 	record.Attrs(func(a slog.Attr) bool {
-		attr := walk.shaped(a, h.sensitive, 0)
-		if !attr.Equal(slog.Attr{}) {
-			out.AddAttrs(attr)
+		if member := walk.shaped(a, h.sensitive, h.groups); member.present {
+			members = append(members, member)
 		}
 		return !walk.marked
 	})
+	members = prependSlogBindings(h.bindings, members)
+	out.AddAttrs(walk.rootAttrs(members)...)
 	if err := h.next.Handle(ctx, out); err != nil {
 		return fmt.Errorf("handle redacted log record: %w", err)
 	}
@@ -46,84 +66,131 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		return h
 	}
 	child := *h
-	walk := &attrWalk{redactor: h.r, left: h.withLeft}
-	out := walk.groupAttrs(attrs, h.sensitive, 0)
+	walk := newAttrWalk(context.Background(), h.r, h.mode, h.withLeft)
+	out := walk.groupAttrs(attrs, h.sensitive, h.groups)
 	child.withLeft, child.spent = max(walk.left, 0), walk.marked
-	if len(out) != 0 {
-		child.next = h.next.WithAttrs(out)
-	}
+	child.bind(walk, out)
 	return &child
 }
 
 func (h *redactingHandler) WithGroup(name string) slog.Handler {
-	if name == "" || h.spent {
+	if name == "" || (h.spent && h.sensitive) {
 		return h
 	}
 	child := *h
+	if h.spent {
+		child.sensitive = true
+		return &child
+	}
 	if h.groups >= maxGroupDepth || h.withLeft <= 0 {
+		child.sensitive = true
 		return child.exhaustGroup()
 	}
-	child.withLeft--
-	child.groups++
-	child.sensitive = h.sensitive || credentialKey(name)
-	if safe, ok := h.r.redactAttrName(name, false); ok {
-		child.next = h.next.WithGroup(safe)
-	}
-	return &child
+	return child.allowedGroup(name)
 }
 
-func (h *redactingHandler) exhaustGroup() slog.Handler {
-	h.spent = true
-	marker := (&attrWalk{redactor: h.r}).exhausted()
-	if !marker.Equal(slog.Attr{}) {
-		h.next = h.next.WithAttrs([]slog.Attr{marker})
+func (h *redactingHandler) allowedGroup(name string) slog.Handler {
+	h.sensitive = h.sensitive || sensitiveSlogKey(name)
+	h.withLeft--
+	if len(name) > maxValueBytes {
+		return h
+	}
+	walk := newAttrWalk(context.Background(), h.r, h.mode, h.withLeft)
+	if safe, ok := walk.redactAttrName(name, false); ok {
+		h.bindGroup(name, safe)
+	} else {
+		h.sensitive = true
 	}
 	return h
 }
 
-func (w *attrWalk) shaped(a slog.Attr, sensitive bool, depth int) slog.Attr {
+func (h *redactingHandler) bindGroup(original, name string) {
+	h.groups++
+	if h.mode == slogCustom {
+		h.next = h.next.WithGroup(name)
+		return
+	}
+	group := slogMember{name: name, group: true, generated: name != original, present: true}
+	h.bindings = &slogBinding{prev: h.bindings, group: group}
+}
+
+func (h *redactingHandler) bind(walk *attrWalk, members []slogMember) {
+	if len(members) == 0 {
+		return
+	}
+	if h.mode == slogCustom {
+		attrs := walk.rootAttrs(members)
+		if len(attrs) != 0 {
+			h.next = h.next.WithAttrs(attrs)
+		}
+		return
+	}
+	// Stock handlers preformat bound fields. Keep their safe values here so
+	// future fields can reserve original names before aliases are assigned.
+	h.bindings = &slogBinding{prev: h.bindings, members: members}
+}
+
+func (h *redactingHandler) exhaustGroup() slog.Handler {
+	h.spent = true
+	walk := newAttrWalk(context.Background(), h.r, h.mode, 0)
+	if marker := walk.exhausted(); marker.present {
+		h.bind(walk, []slogMember{marker})
+	}
+	return h
+}
+
+func (w *attrWalk) shaped(a slog.Attr, sensitive bool, depth int) slogMember {
 	if !w.visit() {
 		return w.exhausted()
 	}
-	value, ok := w.resolve(a.Value)
+	sensitive = sensitive || sensitiveSlogKey(a.Key)
+	value, ok := w.resolveSlogAttr(a.Value, sensitive)
 	if !ok {
 		return w.exhausted()
 	}
 	a.Value = value
 	if a.Equal(slog.Attr{}) {
-		return a
+		return slogMember{}
 	}
-	return w.redactShaped(a, sensitive || credentialKey(a.Key), depth)
+	return w.redactShaped(a, sensitive, depth)
 }
 
-func (w *attrWalk) redactShaped(a slog.Attr, sensitive bool, depth int) slog.Attr {
-	name, ok := w.redactor.redactAttrName(a.Key, a.Value.Kind() != slog.KindGroup)
+func sensitiveSlogKey(name string) bool {
+	return len(name) > maxValueBytes || credentialKey(name)
+}
+
+func (w *attrWalk) resolveSlogAttr(value slog.Value, sensitive bool) (slog.Value, bool) {
+	if sensitive && value.Kind() == slog.KindLogValuer {
+		return slog.StringValue(""), true
+	}
+	return w.resolve(value)
+}
+
+func (w *attrWalk) redactShaped(a slog.Attr, sensitive bool, depth int) slogMember {
+	group := a.Value.Kind() == slog.KindGroup
+	name, ok := w.redactAttrName(a.Key, !group)
 	if !ok {
-		return slog.Attr{}
+		return slogMember{}
 	}
-	value, ok := w.shapedValue(a.Value, sensitive, depth)
-	if !ok {
-		return slog.Attr{}
+	member := slogMember{name: name, generated: name != a.Key, present: true}
+	if group && depth < maxGroupDepth && len(a.Key) <= maxValueBytes {
+		member.group = true
+		member.children = w.groupAttrs(a.Value.Group(), sensitive, depth+1)
+		return member
 	}
-	a.Key, a.Value = name, value
-	return a
+	if sensitive || group {
+		member.value, member.present = w.maskValue(nil)
+	} else {
+		member.value, member.present = w.redactAttrValue(a.Value)
+	}
+	return member
 }
 
-func (w *attrWalk) shapedValue(value slog.Value, sensitive bool, depth int) (slog.Value, bool) {
-	if value.Kind() == slog.KindGroup && depth < maxValueDepth {
-		return slog.GroupValue(w.groupAttrs(value.Group(), sensitive, depth+1)...), true
-	}
-	if sensitive || value.Kind() == slog.KindGroup {
-		return w.redactor.slogMask()
-	}
-	return w.redactor.redactAttrValue(value)
-}
-
-func (w *attrWalk) groupAttrs(attrs []slog.Attr, sensitive bool, depth int) []slog.Attr {
-	out := make([]slog.Attr, 0, min(len(attrs), max(w.left, 0)+1))
+func (w *attrWalk) groupAttrs(attrs []slog.Attr, sensitive bool, depth int) []slogMember {
+	out := make([]slogMember, 0, min(len(attrs), max(w.left, 0)+1))
 	for _, attr := range attrs {
 		safe := w.shaped(attr, sensitive, depth)
-		if !safe.Equal(slog.Attr{}) {
+		if safe.present {
 			out = append(out, safe)
 		}
 		if w.marked {

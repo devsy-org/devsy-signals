@@ -1,6 +1,9 @@
 package redact
 
-import "log/slog"
+import (
+	"context"
+	"log/slog"
+)
 
 const (
 	maxAttrNodes  = 1 << 14
@@ -10,24 +13,23 @@ const (
 
 type attrWalk struct {
 	redactor *Redactor
+	wire     *slogWire
 	left     int
 	marked   bool
 }
 
-func newAttrWalk(r *Redactor) *attrWalk {
-	return &attrWalk{redactor: r, left: maxAttrNodes}
+func newAttrWalk(ctx context.Context, r *Redactor, mode slogFormat, left int) *attrWalk {
+	return &attrWalk{redactor: r, wire: newSlogWire(ctx, mode), left: left}
 }
 
-func (w *attrWalk) exhausted() slog.Attr {
+func (w *attrWalk) exhausted() slogMember {
 	w.marked = true
-	key, keyOK := w.redactor.redactAttrName(exhaustedKey, true)
-	value, valueOK := w.redactor.slogMask()
+	key, keyOK := w.redactAttrName(exhaustedKey, true)
+	value, valueOK := w.maskValue(nil)
 	if !keyOK || !valueOK {
-		return slog.Attr{}
+		return slogMember{}
 	}
-	marker := slog.Attr{Value: value}
-	marker.Key = key
-	return marker
+	return slogMember{name: key, value: value, generated: true, present: true}
 }
 
 func (w *attrWalk) visit() bool {
@@ -35,11 +37,20 @@ func (w *attrWalk) visit() bool {
 	return w.left >= 0
 }
 
-func (r *Redactor) redactAttrName(name string, whole bool) (string, bool) {
-	if whole && len(name) <= maxValueBytes && r.ContainsValue(name) {
-		return slogName(r.guardComposite(r.valueMask()))
+func (w *attrWalk) redactAttrName(name string, whole bool) (string, bool) {
+	result := w.redactor.valueMask()
+	if !whole || len(name) > maxValueBytes || !w.redactor.ContainsValue(name) {
+		safe, ok := slogName(w.redactor.guardComposite(w.slogText(name)))
+		if ok && w.safeName(safe) {
+			return safe, true
+		}
 	}
-	return slogName(r.guardComposite(r.redactBounded(name)))
+	for _, mask := range [...]string{result, defaultMask} {
+		if w.safeName(mask) {
+			return mask, true
+		}
+	}
+	return "", false
 }
 
 func slogName(value any) (string, bool) {
@@ -53,17 +64,42 @@ func slogName(value any) (string, bool) {
 	}
 }
 
-func (r *Redactor) slogMask() (slog.Value, bool) {
-	return safeSlogValue(r.guardComposite(r.valueMask()))
+func (w *attrWalk) redactAttrValue(value slog.Value) (slog.Value, bool) {
+	switch value.Kind() {
+	case slog.KindString:
+		return w.guardValue(w.slogText(value.String()))
+	case slog.KindAny:
+		return w.guardValue(w.redactSlogAny(value.Any()))
+	default:
+		if w.matchesPlainValue(value) || !w.safeWire(value) {
+			return w.maskValue(nil)
+		}
+		return value, true
+	}
 }
 
-func (r *Redactor) redactAttrValue(value slog.Value) (slog.Value, bool) {
-	switch value.Kind() {
-	case slog.KindString, slog.KindAny:
-		return safeSlogValue(r.redactValue(value.Any()))
-	default:
-		return r.redactPlainKind(value)
+func (w *attrWalk) matchesPlainValue(value slog.Value) bool {
+	if w.redactor == nil || w.redactor.matcher == nil {
+		return false
 	}
+	if value.Kind() == slog.KindTime {
+		zone, _ := value.Time().Zone()
+		if len(zone) > maxValueBytes {
+			return true
+		}
+	}
+	return w.redactor.ContainsValue(value.String())
+}
+
+func (w *attrWalk) redactSlogAny(value any) any {
+	if w.wire.mode == slogCustom {
+		return w.redactor.redactValue(value)
+	}
+	result := w.redactor.walkValue(value, slogRenderScratch)
+	if safe, ok := safeSlogValue(result); ok && len(w.wire.encode(safe)) > maxValueBytes {
+		return w.redactor.valueMarker(maxValueBytes)
+	}
+	return result
 }
 
 func safeSlogValue(value any) (slog.Value, bool) {
@@ -71,14 +107,6 @@ func safeSlogValue(value any) (slog.Value, bool) {
 		return slog.Value{}, false
 	}
 	return slog.AnyValue(value), true
-}
-
-func (r *Redactor) redactPlainKind(value slog.Value) (slog.Value, bool) {
-	if r != nil && r.matcher != nil &&
-		(r.ContainsValue(value.String()) || r.unsafeValue(value.Any())) {
-		return r.slogMask()
-	}
-	return value, true
 }
 
 // Charge later LogValue calls separately so a chain cannot bypass the node budget.

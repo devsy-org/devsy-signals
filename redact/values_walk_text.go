@@ -34,16 +34,26 @@ func jsonStringSize(text string) int {
 
 func (w *valueWalk) text(text string, depth int) any {
 	if depth == 0 && !w.decodedJSON {
-		if w.preflight {
-			return nil
-		}
-		return w.redactor.redactBounded(text)
+		return w.rootValueText(text)
 	}
 	if !w.takeText(len(text)) || w.preflight {
 		return nil
 	}
 	if w.decodedJSON && w.redactor.matchesString(text) {
 		return w.addString(w.redactor.valueMask())
+	}
+	return w.renderText(text)
+}
+
+func (w *valueWalk) rootValueText(text string) any {
+	if w.preflight {
+		return nil
+	}
+	if !w.stockSlog {
+		return w.redactor.redactBounded(text)
+	}
+	if len(text) > maxValueBytes {
+		return w.redactor.valueMarker(len(text))
 	}
 	return w.renderText(text)
 }
