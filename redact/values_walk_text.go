@@ -3,6 +3,7 @@ package redact
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,6 +52,11 @@ func (w *valueWalk) renderText(text string) any {
 }
 
 func (r *Redactor) renderValueText(text string, limit int) (string, bool) {
+	out, ok := r.redactValueText(text, limit)
+	return out, ok && jsonStringSize(out) <= limit
+}
+
+func (r *Redactor) redactValueText(text string, limit int) (string, bool) {
 	s := jsonSanitizer{r: r, left: limit}
 	if !s.redactsDirectly() && !s.fits(text) {
 		return "", false
@@ -65,7 +71,7 @@ func (r *Redactor) renderValueText(text string, limit int) (string, bool) {
 			out = r.valueMask()
 		}
 	}
-	return out, jsonStringSize(out) <= limit
+	return out, true
 }
 
 func (r *Redactor) valueMask() string {
@@ -110,7 +116,7 @@ func (r *Redactor) guardComposite(value any) any {
 }
 
 func (r *Redactor) unsafeValue(value any) bool {
-	if r.ContainsValue(rawValueText(value)) {
+	if r.matchesRawValue(value) {
 		return true
 	}
 	encoded, err := json.Marshal(value)
@@ -118,13 +124,40 @@ func (r *Redactor) unsafeValue(value any) bool {
 		r.unsafeUnescapedJSON(value, string(encoded), r.ContainsValue)
 }
 
-func rawValueText(value any) string {
+func (r *Redactor) matchesRawValue(value any) bool {
 	switch value := value.(type) {
 	case string:
-		return value
+		return r.ContainsValue(value)
 	case valueOverflow:
-		return string(value)
+		return r.ContainsValue(string(value))
+	case json.RawMessage:
+		return r.matchesRawJSON(string(value))
+	case []any:
+		return slices.ContainsFunc(value, r.matchesRawValue)
+	case map[string]any:
+		return r.matchesRawObject(value)
 	default:
-		return ""
+		return false
 	}
+}
+
+func (r *Redactor) matchesRawObject(value map[string]any) bool {
+	for key, child := range value {
+		if r.ContainsValue(key) || r.matchesRawValue(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Redactor) matchesRawJSON(text string) bool {
+	found := r.ContainsValue(text)
+	if found {
+		return true
+	}
+	walkJSONTokens(text, func(start, end int) bool {
+		found = text[start] == '"' && r.ContainsValue(jsonTokenString(text[start:end]))
+		return !found
+	})
+	return found
 }

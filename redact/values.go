@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"log/slog"
 	"math"
 	"reflect"
 	"strconv"
@@ -89,6 +90,12 @@ func (w *valueWalk) walkKnown(v reflect.Value, depth int) any {
 	switch {
 	case typ.Implements(reflect.TypeFor[error]()):
 		return w.placeholder(v)
+	case typ == reflect.TypeFor[slog.Value]():
+		value, _ := reflect.TypeAssert[slog.Value](v)
+		return w.slogValue(value, depth)
+	case typ == reflect.TypeFor[slog.Attr]():
+		attr, _ := reflect.TypeAssert[slog.Attr](v)
+		return w.slogAttrs([]slog.Attr{attr}, depth)
 	case typ == reflect.TypeFor[json.Number]():
 		return w.jsonNumber(v.String())
 	default:
@@ -102,6 +109,12 @@ func (w *valueWalk) walkKind(v reflect.Value, depth int) any {
 		return w.text(v.String(), depth)
 	case reflect.Pointer:
 		return w.walk(v.Elem(), depth+1)
+	case reflect.Map:
+		return w.mapping(v, depth)
+	case reflect.Struct:
+		return w.structure(v, depth)
+	case reflect.Array, reflect.Slice:
+		return w.sequence(v, depth)
 	default:
 		return w.scalar(v)
 	}

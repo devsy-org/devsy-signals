@@ -163,12 +163,14 @@
 //
 // # Values
 //
-// The internal scalar walker uses a 64 KiB input budget, a 64 KiB JSON
-// output budget and a depth limit of 32. It handles known scalar kinds
-// without calling Error, String or MarshalJSON on caller types. Oversized
-// text is replaced in full by a typed truncation marker. Caller-supplied
-// strings remain strings even if their text matches the marker. If no
-// safe replacement can be rendered, the walker signals omission.
+// The internal value walker uses a 64 KiB input budget, a 64 KiB JSON
+// output budget and a depth limit of 32. It copies known scalar and
+// composite kinds without calling Error, String, MarshalJSON or LogValue
+// on caller types. Active cycles are replaced with type placeholders.
+// Oversized values are replaced in full by a typed truncation marker.
+// Caller-supplied strings remain strings even if their text matches the
+// marker. If no safe replacement can be rendered, the walker signals
+// omission.
 //
 // # Budgets
 //
