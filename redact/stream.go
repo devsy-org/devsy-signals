@@ -20,8 +20,9 @@ const streamLineLimit = 64 * 1024
 // bracket of a value from the member masker, but it lets the member masker
 // hide text from the record rules: a one-line private key block loses its
 // BEGIN line, and the 64 KiB limit is counted after the member masker shortens
-// a value. Both are open until the stages read the original bytes. Folded
-// headers and overlong plain lines still differ from one-shot Redact.
+// a value. Both are open until the stages read the original bytes.
+// Only the diagnostic mode follows folded headers. Overlong plain lines
+// still differ from one-shot Redact.
 type chunkStream struct {
 	mu        sync.Mutex
 	base      *Redactor
@@ -45,6 +46,7 @@ type chunkStream struct {
 	heldEnd     byte
 	heldCRLF    bool
 	heldPEM     pemLine
+	fold        headerFold
 	members     memberMasker
 	pem         pemStreamState
 	pemRoll     *pemLongLine
@@ -90,6 +92,15 @@ func openStream(redactor *Redactor) *chunkStream {
 	return &chunkStream{base: redactor.streamSafe()}
 }
 
+func newDiagnosticStream(redactor *Redactor) (*chunkStream, error) {
+	stream, err := newCheckedStream(redactor)
+	if err != nil {
+		return nil, err
+	}
+	stream.base.foldedHeaders = true
+	return stream, nil
+}
+
 // streamSafe returns a redactor that writes the default mask. The record rules
 // read what the member stage wrote, and a configured mask can change how they
 // read the bytes around it: with the mask "pass", the text pass followed by
@@ -132,6 +143,7 @@ func (s *chunkStream) Flush() string {
 	s.offset, s.lineStart, s.recordStart = 0, 0, 0
 	s.secrets = nil
 	s.pem = pemStreamState{}
+	s.fold = headerFold{}
 	return output.String()
 }
 
@@ -443,20 +455,46 @@ func (s *chunkStream) writeRecord(output *strings.Builder, record streamRecord) 
 }
 
 func (s *chunkStream) pemRecordText(record streamRecord) string {
+	folded := s.base.foldedHeaders &&
+		s.fold.advance(record.data, record.delimiter, record.contentLength())
 	switch record.pem.role {
 	case pemBodyLine:
 		return s.base.Mask()
-	case pemEndLineRole:
-		return s.pemEndText(record)
+	case pemEndLineRole, pemBeginLineRole:
+		return s.pemBoundaryText(record, folded)
 	case pemLFTail:
 		return ""
-	case pemBeginLineRole:
-		if record.contentLength() > streamLineLimit || record.bad {
-			return s.base.Mask()
-		}
 	case pemOrdinary:
 	}
+	return s.streamRecordText(record, folded)
+}
+
+func (s *chunkStream) pemBoundaryText(record streamRecord, folded bool) string {
+	if record.pem.role == pemEndLineRole {
+		if folded {
+			return s.base.Mask()
+		}
+		return s.pemEndText(record)
+	}
+	if record.contentLength() > streamLineLimit || record.bad {
+		return s.base.Mask()
+	}
+	return s.streamRecordText(record, folded)
+}
+
+func (s *chunkStream) streamRecordText(record streamRecord, folded bool) string {
+	if folded {
+		return s.foldedRecordText(record)
+	}
 	return s.recordText(record)
+}
+
+func (s *chunkStream) foldedRecordText(record streamRecord) string {
+	if record.bad || validJSONLine(record.data) ||
+		len(s.secrets) > 0 && s.secrets[0].start < record.end {
+		return s.base.jsonMask()
+	}
+	return s.base.Mask()
 }
 
 func (s *chunkStream) pemEndText(record streamRecord) string {
