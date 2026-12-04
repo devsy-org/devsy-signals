@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,49 @@ func TestRedactLargePlainBatchesPreserveLateChanges(t *testing.T) {
 	}
 	if got := r.Redact(prefix); got != prefix {
 		t.Fatal("large plain input without credentials changed")
+	}
+}
+
+func TestRedactLargeJSONScalarsAtOneShotLimit(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	scalars := []any{
+		"public", true, false, nil, 0, 123, -123, 0.25,
+		json.Number("1e5"), json.Number("1E-5"), json.Number("1e+5"),
+	}
+	for _, value := range scalars {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scalar := string(encoded)
+		t.Run(scalar, func(t *testing.T) {
+			t.Parallel()
+			atLimit := strings.Repeat("\n", limit-len(scalar)) + scalar
+			overLimit := "\t" + atLimit
+			if !json.Valid([]byte(overLimit)) {
+				t.Fatal("fixture is not a JSON scalar")
+			}
+			r := New(Options{})
+			if got := r.Redact(atLimit); got != atLimit {
+				t.Error("scalar at the bound changed")
+			}
+			if got := r.Redact(overLimit); got != r.Mask() {
+				t.Error("scalar above the bound did not return one mask")
+			}
+		})
+	}
+}
+
+func TestRedactLargePlainLookalikesAreNotJSON(t *testing.T) {
+	t.Parallel()
+	const limit = 1 << 20
+	var r *Redactor
+	for _, text := range []string{"01", "1e", "null false", "true north", "nullify"} {
+		input := strings.Repeat("\n", limit) + text
+		if got := r.Redact(input); got != input {
+			t.Errorf("plain %q above the bound changed", text)
+		}
 	}
 }
 

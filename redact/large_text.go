@@ -9,7 +9,7 @@ const (
 )
 
 func (r *Redactor) redactLargeText(text string) string {
-	if !r.canBatchLargeText() || !boundedPlainLines(text) {
+	if !r.canBatchLargeText() || !boundedPlainLines(text) || isUnquotedJSONScalar(text) {
 		return r.Mask()
 	}
 	output := largePlainOutput{input: text}
@@ -60,6 +60,27 @@ func boundedPlainLines(text string) bool {
 
 func isLargePlainByte(c byte) bool {
 	return isAlnum(c) || c == ' ' || c == '\t'
+}
+
+func isUnquotedJSONScalar(text string) bool {
+	scalar := strings.Trim(text, " \t\r\n")
+	switch scalar {
+	case "true", "false", "null":
+		return true
+	case "":
+		return false
+	}
+	var scan jsonScanner
+	if scan.startNumber(scalar[0]) != statusOpen {
+		return false
+	}
+	for i := 1; i < len(scalar); i++ {
+		scan.number = scan.number.next(scalar[i])
+		if scan.number == numNone {
+			return false
+		}
+	}
+	return scan.number.terminal()
 }
 
 type largePlainOutput struct {

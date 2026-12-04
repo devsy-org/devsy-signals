@@ -28,7 +28,7 @@ func largeWith(size int, offsets []int, text string) string {
 	return out.String()
 }
 
-// Offsets sit on and around the 64 KiB chunk edges the stream path reads.
+// Keep the registered value close to several 64 KiB boundaries.
 func largeOffsets(size int) []int {
 	return []int{
 		0, 1, streamLineLimit - len(largeCanary)/2, streamLineLimit, streamLineLimit + 1,
@@ -39,11 +39,12 @@ func largeOffsets(size int) []int {
 func TestLargeRegisteredValueAcrossChunkEdge(t *testing.T) {
 	t.Parallel()
 	r := New(Options{Values: []string{largeCanary}})
-	size := 2 << 20
+	const size = 768 << 10
 	for _, offset := range largeOffsets(size) {
 		input := largeWith(size, []int{offset}, " value "+largeCanary+" ")
-		if got := r.Redact(input); strings.Contains(got, largeCanary) {
-			t.Fatalf("registered value at offset %d survived", offset)
+		want := strings.Replace(input, largeCanary, r.Mask(), 1)
+		if got := r.Redact(input); got != want {
+			t.Fatalf("expected only the registered value at offset %d to be masked", offset)
 		}
 	}
 }

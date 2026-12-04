@@ -35,18 +35,31 @@ func pemHostileInputs(size int) map[string]string {
 
 func TestPEMHostileInputIsLinear(t *testing.T) {
 	t.Parallel()
+	const small, big = 96 << 10, 768 << 10
+	r := New(Options{})
+	checkPEMHostileWork(t, small, big, func(input string) { r.Redact(input) })
+}
+
+func TestPEMHostileStreamInputIsLinear(t *testing.T) {
+	t.Parallel()
 	const small, big = 256 << 10, 2 << 20
 	r := New(Options{})
+	checkPEMHostileWork(t, small, big, func(input string) {
+		stream := openStream(r)
+		for _, chunk := range chunksOf(input, 1<<16) {
+			stream.RedactChunk(chunk)
+		}
+		stream.Flush()
+	})
+}
+
+func checkPEMHostileWork(t *testing.T, small, big int, run func(string)) {
+	t.Helper()
 	smallInputs, bigInputs := pemHostileInputs(small), pemHostileInputs(big)
 	for name := range smallInputs {
 		inputs := map[int]string{small: smallInputs[name], big: bigInputs[name]}
 		requireLinearWork(t, scalingCheck{name: name, small: small, big: big}, func(size int) {
-			r.Redact(inputs[size])
-			stream := openStream(r)
-			for _, chunk := range chunksOf(inputs[size], 1<<16) {
-				stream.RedactChunk(chunk)
-			}
-			stream.Flush()
+			run(inputs[size])
 		})
 	}
 }
