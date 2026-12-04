@@ -1,4 +1,4 @@
-// Package redact masks credentials in log text and JSON documents.
+// Package redact masks credentials in log text, JSON documents and structured logs.
 //
 // # Threat model
 //
@@ -171,6 +171,21 @@
 // Caller-supplied strings remain strings even if their text matches the
 // marker. If no safe replacement can be rendered, the walker signals
 // omission.
+//
+// # Slog handler
+//
+// NewHandler redacts record messages with Redact, and redacts group names,
+// attribute keys and values before calling the wrapped handler. A credential
+// group masks its descendant values. String, key and composite encoding stays
+// within the value budget. An attribute with no safe name or value is omitted.
+//
+// Each record and each chain of With calls gets 16,384 nodes. Every attribute
+// or group costs a node, and each LogValue step after the first costs another.
+// A panic in LogValue becomes fixed text. A walk that runs out stops before
+// resolving more values and emits at most one remainder marker. Within a
+// record, inline groups have a depth limit of 32. WithGroup uses the same
+// depth limit and counts toward the With chain budget. Branching from a parent
+// handler copies its remaining chain budget.
 //
 // # Budgets
 //
