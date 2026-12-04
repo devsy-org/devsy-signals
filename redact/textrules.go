@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/base64"
+	"math"
 	"slices"
 	"strings"
 )
@@ -146,6 +147,7 @@ func applySpans(value string, spans []matchSpan, mask string) string {
 		return value
 	}
 	var result strings.Builder
+	result.Grow(appliedLen(value, spans, len(mask)))
 	covered := 0
 	for _, span := range spans {
 		if span.start >= covered {
@@ -156,4 +158,18 @@ func applySpans(value string, spans []matchSpan, mask string) string {
 	}
 	result.WriteString(value[covered:])
 	return result.String()
+}
+
+func appliedLen(value string, spans []matchSpan, maskLen int) int {
+	if maskLen > 0 && len(spans) > (math.MaxInt-len(value))/maskLen {
+		return 0
+	}
+	size, covered := 0, 0
+	for _, span := range spans {
+		if span.start >= covered {
+			size += span.start - covered + maskLen
+		}
+		covered = max(covered, span.end)
+	}
+	return size + (len(value) - covered)
 }

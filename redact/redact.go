@@ -100,6 +100,9 @@ func Combine(redactors ...*Redactor) *Redactor {
 }
 
 func (r *Redactor) Redact(value string) string {
+	if len(value) > maxOneShotBytes {
+		return r.redactLargeText(value)
+	}
 	if result, ok := r.redactJSON(value); ok {
 		return result
 	}

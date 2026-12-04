@@ -163,6 +163,15 @@
 //
 // # Budgets
 //
+// Redact accepts inputs through 1 MiB as before. Larger inputs with no
+// registered values use bounded batches only for plain lines up to 64 KiB
+// containing ASCII letters, digits, spaces, and tabs. Batches end at a line
+// break or the end of the input. Other large inputs, including JSON, quoted
+// text, private key blocks, and overlong lines, return one mask. The same
+// applies if folded header processing is enabled, the mask exceeds 64 bytes,
+// or the batched output would exceed the input size. RedactField applies the
+// same bound when redacting a non-credential field as text.
+//
 // SanitizeJSON reads at most 256 KiB. Input over that size, a document with
 // more than 65,536 values (commas, brackets and braces outside strings), more
 // than 16,384 object members (colons outside strings) or one nested deeper than
