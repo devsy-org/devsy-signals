@@ -320,7 +320,7 @@ func (w *valueWalk) redactBytes(data []byte, depth int) any {
 }
 
 func (w *valueWalk) structuredBytes(raw string, limit int) any {
-	text, ok := w.prepareJSONBytes(raw)
+	text, ok := w.redactor.prepareJSONBytes(raw)
 	if !ok {
 		w.outputLeft = -1
 		return nil
@@ -338,6 +338,9 @@ func (w *valueWalk) structuredBytes(raw string, limit int) any {
 		w.outputLeft = -1
 		return nil
 	}
+	if w.redactor.unsafeUnescapedJSON(value, string(rendered), w.redactor.ContainsValue) {
+		return w.addString(w.redactor.valueMask())
+	}
 	if !jsonValueDepthFits(string(rendered), limit) {
 		return w.addString(string(rendered))
 	}
@@ -345,11 +348,12 @@ func (w *valueWalk) structuredBytes(raw string, limit int) any {
 	return json.RawMessage(rendered)
 }
 
-func (w *valueWalk) prepareJSONBytes(raw string) (string, bool) {
+func (r *Redactor) prepareJSONBytes(raw string) (string, bool) {
 	if !jsonValueDepthFits(raw, sanitizeJSONDepth) {
 		return "", false
 	}
-	s := jsonSanitizer{r: w.redactor.normalizedValueMask(), left: w.outputLeft}
+	// Repeated masked keys can collapse during decoding.
+	s := jsonSanitizer{r: r.normalizedValueMask(), left: sanitizeJSONRendered}
 	text := s.maskPEMStrings(raw)
 	return text, !s.over()
 }

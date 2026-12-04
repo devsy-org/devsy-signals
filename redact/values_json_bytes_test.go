@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,23 @@ func TestValueJSONBytesKeepLiteralMarkerAsData(t *testing.T) {
 	}
 }
 
+func TestValueJSONBytesCheckNativeUnescapedEncoding(t *testing.T) {
+	t.Parallel()
+	const mask = "<masked>"
+	const blocked = `{"password":"<masked>"}`
+	r := New(Options{Mask: mask, Values: []string{blocked}})
+	input := []byte(`{"password":"example"}`)
+	if got, want := encodeCompositeValue(
+		t,
+		r.redactValue(input),
+	), encodeCompositeValue(
+		t,
+		mask,
+	); got != want {
+		t.Errorf("expected document mask after alternate encoding check, got %s", got)
+	}
+}
+
 func TestValueMalformedBytesStillCheckOriginal(t *testing.T) {
 	t.Parallel()
 	const malformed = "fixture\xff\xfflabel"
@@ -83,5 +101,30 @@ func TestValueJSONBytesKeepPEMMaskingAcrossTokens(t *testing.T) {
 	wire := encodeCompositeValue(t, r.redactValue([]byte(input)))
 	if strings.Contains(wire, "fixture-part") || !strings.Contains(wire, "tail") {
 		t.Error("PEM masking did not stop at the end token")
+	}
+}
+
+func TestValueJSONBytesPriceFinalPEMDocument(t *testing.T) {
+	t.Parallel()
+	mask := strings.Repeat("m", 4096)
+	r := New(Options{Mask: mask})
+	input := []byte(`["-----BEGIN PRIVATE KEY-----",` +
+		`{"a":0,"b":0,"c":0,"d":0,"e":0,"f":0,"g":0,"h":0,"i":0},` +
+		`"-----END PRIVATE KEY-----","tail"]`)
+	want := encodeCompositeValue(t, []any{mask, map[string]string{mask: mask}, mask, "tail"})
+	const size = 16406
+	if len(want) != size {
+		t.Fatalf("invalid reference length %d", len(want))
+	}
+	walk := valueWalk{redactor: r, inputLeft: maxValueBytes, outputLeft: maxValueBytes}
+	walk.checked(reflect.ValueOf(input), 0)
+	got := encodeCompositeValue(t, r.redactValue(input))
+	if priced := maxValueBytes - walk.outputLeft; priced != size || got != want {
+		t.Errorf(
+			"expected %d priced and emitted bytes, got %d priced and %d emitted",
+			size,
+			priced,
+			len(got),
+		)
 	}
 }
