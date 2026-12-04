@@ -69,18 +69,28 @@ func pemNaturalMemberMismatch(want, got map[string]string, naturalValue string) 
 	if got[defaultMask] != naturalValue {
 		return "private output did not retain the original member"
 	}
-	for key, value := range want {
-		actual, ok := got[key]
-		if !isPEMTestAlias(key) && (!ok || actual != value) {
-			return fmt.Sprintf("private output did not preserve public member %q", key)
-		}
-	}
 	private := maps.Clone(got)
 	delete(private, defaultMask)
+	if key, mismatch := mismatchedPEMOrdinaryKey(want, private); mismatch {
+		return fmt.Sprintf("private output did not preserve public member %q", key)
+	}
+	if key, mismatch := mismatchedPEMOrdinaryKey(private, want); mismatch {
+		return fmt.Sprintf("private output added ordinary member %q", key)
+	}
 	if !maps.Equal(pemTestAliasValues(private), pemTestAliasValues(want)) {
 		return "private and public output have different generated members"
 	}
 	return ""
+}
+
+func mismatchedPEMOrdinaryKey(want, got map[string]string) (string, bool) {
+	for key, value := range want {
+		actual, ok := got[key]
+		if !isPEMTestAlias(key) && (!ok || actual != value) {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 func TestPEMNaturallyNamedMemberRejectsRenamedRedactedValue(t *testing.T) {
@@ -104,6 +114,30 @@ func TestPEMNaturallyNamedMemberRejectsRenamedRedactedValue(t *testing.T) {
 		naturalValue,
 	); mismatch != `private output did not preserve public member "a"` {
 		t.Fatalf("renamed public member: unexpected comparison result %q", mismatch)
+	}
+}
+
+func TestPEMParityRejectsPrivateOnlyMembers(t *testing.T) {
+	t.Parallel()
+	const natural = "original"
+	public := map[string]string{"a": defaultMask, defaultMask: "visible"}
+	for _, key := range []string{"unexpected", defaultMask + "_01"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			private := map[string]string{
+				"a":                defaultMask,
+				defaultMask:        natural,
+				defaultMask + "_1": "visible",
+			}
+			if mismatch := pemNaturalMemberMismatch(public, private, natural); mismatch != "" {
+				t.Fatal(mismatch)
+			}
+			private[key] = "extra"
+			mismatch := pemNaturalMemberMismatch(public, private, natural)
+			if mismatch != fmt.Sprintf("private output added ordinary member %q", key) {
+				t.Errorf("extra private member %q: unexpected comparison result %q", key, mismatch)
+			}
+		})
 	}
 }
 
