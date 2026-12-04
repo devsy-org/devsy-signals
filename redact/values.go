@@ -23,6 +23,7 @@ type valueWalk struct {
 	inputLeft, outputLeft int
 	preflight             bool
 	decodedJSON           bool
+	stockSlogMask         valueTextMask
 }
 
 type valueIdentity struct {
@@ -35,16 +36,30 @@ type valueOverflow string
 
 type valueOmitted struct{}
 
+type valueTextMask struct {
+	value    string
+	jsonCost int
+}
+
 // redactValue copies known values into JSON-safe types without invoking their
 // rendering methods. Unsupported values, cycles and deep nesting are replaced
 // with type placeholders. Oversized values are truncated.
 func (r *Redactor) redactValue(v any) any {
-	w := valueWalk{redactor: r, inputLeft: maxValueBytes, outputLeft: maxValueBytes}
+	return r.guardComposite(r.walkValue(v, maxValueBytes, valueTextMask{}))
+}
+
+func (r *Redactor) walkValue(v any, scratch int, stockSlogMask valueTextMask) any {
+	w := valueWalk{
+		redactor:      r,
+		inputLeft:     maxValueBytes,
+		outputLeft:    scratch,
+		stockSlogMask: stockSlogMask,
+	}
 	result := w.checked(reflect.ValueOf(v), 0)
 	if w.exhausted() {
-		result = r.valueMarker(maxValueBytes)
+		return r.valueMarkerWith(maxValueBytes, w.mask)
 	}
-	return r.guardComposite(result)
+	return result
 }
 
 // Check the input budget before scanning any text. An early, dense field
@@ -188,7 +203,7 @@ func (w *valueWalk) float(v reflect.Value) any {
 		value = float32(number)
 	}
 	if w.redactor.ContainsValue(strconv.FormatFloat(number, 'g', -1, v.Type().Bits())) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	raw, _ := json.Marshal(value)
 	return w.number(value, string(raw))
@@ -211,7 +226,7 @@ func validJSONNumber(value string) bool {
 
 func (w *valueWalk) number(value any, text string) any {
 	if w.redactor.ContainsValue(text) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	w.outputLeft -= len(text)
 	return value

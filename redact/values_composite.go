@@ -174,7 +174,7 @@ func (w *valueWalk) memberValue(key string, value reflect.Value, depth int, quot
 		if !w.decodedJSON {
 			w.inputLeft -= valueNodeCost
 		}
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	before := w.outputLeft
 	output := w.walk(value, depth)
@@ -303,7 +303,7 @@ func (w *valueWalk) bytes(data []byte, depth int) any {
 		if w.preflight {
 			return nil
 		}
-		return w.redactor.valueMarker(len(data))
+		return w.redactor.valueMarkerWith(len(data), w.mask)
 	}
 	if !w.takeText(len(data)) || w.preflight {
 		return nil
@@ -339,7 +339,7 @@ func (w *valueWalk) structuredBytes(raw string, limit int) any {
 		return nil
 	}
 	if w.redactor.unsafeUnescapedJSON(value, string(rendered), w.redactor.ContainsValue) {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	if !jsonValueDepthFits(string(rendered), limit) {
 		return w.addString(string(rendered))
@@ -361,7 +361,7 @@ func (r *Redactor) prepareJSONBytes(raw string) (string, bool) {
 func (w *valueWalk) decodeJSONBytes(text string) any {
 	value, ok := w.redactor.decodeSafe(text)
 	if !ok {
-		return w.addString(w.redactor.valueMask())
+		return w.addString(w.mask())
 	}
 	return w.walk(reflect.ValueOf(value), 0)
 }

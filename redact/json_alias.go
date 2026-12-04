@@ -8,16 +8,30 @@ import "strconv"
 func unusedKeyWithin(
 	key string, reserved map[string]bool, lastAlias map[string]int, charge func(int) bool,
 ) (string, bool) {
-	for number := lastAlias[key] + 1; ; number++ {
+	candidate, number, ok := findKeyAlias(key, lastAlias[key], func(_ int, size int) bool {
+		return charge(size)
+	}, func(candidate string) bool { return !reserved[candidate] })
+	if ok {
+		reserved[candidate] = true
+		lastAlias[key] = number
+	}
+	return candidate, ok
+}
+
+func findKeyAlias(
+	key string,
+	last int,
+	within func(int, int) bool,
+	available func(string) bool,
+) (string, int, bool) {
+	for number := last + 1; ; number++ {
 		suffix := "_" + strconv.Itoa(number)
-		if !charge(len(suffix)) {
-			return "", false
+		if !within(number, len(suffix)) {
+			return "", number - 1, false
 		}
 		candidate := key + suffix
-		if !reserved[candidate] {
-			reserved[candidate] = true
-			lastAlias[key] = number
-			return candidate, true
+		if available(candidate) {
+			return candidate, number, true
 		}
 	}
 }
