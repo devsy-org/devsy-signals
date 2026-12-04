@@ -460,19 +460,29 @@ func (s *chunkStream) pemRecordText(record streamRecord) string {
 	switch record.pem.role {
 	case pemBodyLine:
 		return s.base.Mask()
-	case pemEndLineRole:
+	case pemEndLineRole, pemBeginLineRole:
+		return s.pemBoundaryText(record, folded)
+	case pemLFTail:
+		return ""
+	case pemOrdinary:
+	}
+	return s.streamRecordText(record, folded)
+}
+
+func (s *chunkStream) pemBoundaryText(record streamRecord, folded bool) string {
+	if record.pem.role == pemEndLineRole {
 		if folded {
 			return s.base.Mask()
 		}
 		return s.pemEndText(record)
-	case pemLFTail:
-		return ""
-	case pemBeginLineRole:
-		if record.contentLength() > streamLineLimit || record.bad {
-			return s.base.Mask()
-		}
-	case pemOrdinary:
 	}
+	if record.contentLength() > streamLineLimit || record.bad {
+		return s.base.Mask()
+	}
+	return s.streamRecordText(record, folded)
+}
+
+func (s *chunkStream) streamRecordText(record streamRecord, folded bool) string {
 	if folded {
 		return s.foldedRecordText(record)
 	}
