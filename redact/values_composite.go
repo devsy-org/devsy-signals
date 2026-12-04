@@ -47,7 +47,7 @@ func (w *valueWalk) slogAttrs(attrs []slog.Attr, depth int) any {
 }
 
 func (w *valueWalk) collectionFits(size int) bool {
-	if size > w.inputLeft/valueNodeCost {
+	if !w.decodedJSON && size > w.inputLeft/valueNodeCost {
 		w.inputLeft = -1
 		return false
 	}
@@ -92,6 +92,9 @@ func (o valueObject) preflightMap(v reflect.Value, depth int) {
 }
 
 func (w *valueWalk) takeMapValues(v reflect.Value) bool {
+	if w.decodedJSON {
+		return true
+	}
 	count := v.Len()
 	size := v.Type().Elem().Size()
 	if count > 0 && size > uintptr(w.inputLeft/count) {
@@ -168,7 +171,9 @@ func (o *valueObject) add(key string, value reflect.Value, depth int, quote bool
 
 func (w *valueWalk) memberValue(key string, value reflect.Value, depth int, quote bool) any {
 	if credentialKey(key) {
-		w.inputLeft -= valueNodeCost
+		if !w.decodedJSON {
+			w.inputLeft -= valueNodeCost
+		}
 		return w.addString(w.redactor.valueMask())
 	}
 	before := w.outputLeft
@@ -308,25 +313,53 @@ func (w *valueWalk) bytes(data []byte, depth int) any {
 
 func (w *valueWalk) redactBytes(data []byte, depth int) any {
 	raw := string(data)
-	if utf8.ValidString(raw) {
-		if out, valid := w.redactor.redactJSON(raw); valid {
-			return w.renderJSONBytes(out, maxValueDepth-depth)
-		}
+	if utf8.ValidString(raw) && validJSONLine(data) {
+		return w.structuredBytes(raw, maxValueDepth-depth)
 	}
 	return w.renderText(raw)
 }
 
-func (w *valueWalk) renderJSONBytes(out string, limit int) any {
-	raw := json.RawMessage(out)
-	rendered, err := json.Marshal(raw)
-	if err != nil || !jsonValueDepthFits(out, limit) {
-		return w.addString(out)
-	}
-	w.outputLeft -= len(rendered)
-	if w.exhausted() {
+func (w *valueWalk) structuredBytes(raw string, limit int) any {
+	text, ok := w.prepareJSONBytes(raw)
+	if !ok {
+		w.outputLeft = -1
 		return nil
 	}
+	decoded := *w
+	// The serialized input has already been charged.
+	decoded.decodedJSON = true
+	value := decoded.decodeJSONBytes(text)
+	if decoded.exhausted() {
+		w.outputLeft = decoded.outputLeft
+		return nil
+	}
+	rendered, err := json.Marshal(value)
+	if err != nil || len(rendered) != w.outputLeft-decoded.outputLeft {
+		w.outputLeft = -1
+		return nil
+	}
+	if !jsonValueDepthFits(string(rendered), limit) {
+		return w.addString(string(rendered))
+	}
+	w.outputLeft = decoded.outputLeft
 	return json.RawMessage(rendered)
+}
+
+func (w *valueWalk) prepareJSONBytes(raw string) (string, bool) {
+	if !jsonValueDepthFits(raw, sanitizeJSONDepth) {
+		return "", false
+	}
+	s := jsonSanitizer{r: w.redactor.normalizedValueMask(), left: w.outputLeft}
+	text := s.maskPEMStrings(raw)
+	return text, !s.over()
+}
+
+func (w *valueWalk) decodeJSONBytes(text string) any {
+	value, ok := w.redactor.decodeSafe(text)
+	if !ok {
+		return w.addString(w.redactor.valueMask())
+	}
+	return w.walk(reflect.ValueOf(value), 0)
 }
 
 func jsonValueDepthFits(text string, limit int) bool {

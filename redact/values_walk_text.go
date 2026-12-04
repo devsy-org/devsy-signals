@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func (valueOmitted) MarshalJSON() ([]byte, error) {
@@ -13,7 +14,9 @@ func (valueOmitted) MarshalJSON() ([]byte, error) {
 }
 
 func (w *valueWalk) takeText(size int) bool {
-	w.inputLeft -= size
+	if !w.decodedJSON {
+		w.inputLeft -= size
+	}
 	return !w.exhausted()
 }
 
@@ -30,7 +33,7 @@ func jsonStringSize(text string) int {
 }
 
 func (w *valueWalk) text(text string, depth int) any {
-	if depth == 0 {
+	if depth == 0 && !w.decodedJSON {
 		if w.preflight {
 			return nil
 		}
@@ -38,6 +41,9 @@ func (w *valueWalk) text(text string, depth int) any {
 	}
 	if !w.takeText(len(text)) || w.preflight {
 		return nil
+	}
+	if w.decodedJSON && w.redactor.matchesString(text) {
+		return w.addString(w.redactor.valueMask())
 	}
 	return w.renderText(text)
 }
@@ -57,13 +63,17 @@ func (r *Redactor) renderValueText(text string, limit int) (string, bool) {
 }
 
 func (r *Redactor) redactValueText(text string, limit int) (string, bool) {
-	s := jsonSanitizer{r: r, left: limit}
-	if !s.redactsDirectly() && !s.fits(text) {
+	normalized := strings.ToValidUTF8(text, utf8Replacement)
+	if normalized != text && r.ContainsValue(text) {
+		return r.valueMask(), true
+	}
+	s := jsonSanitizer{r: r.normalizedValueMask(), left: limit}
+	if !s.redactsDirectly() && !s.fits(normalized) {
 		return "", false
 	}
 	out := s.reuse
 	if !s.hasReuse {
-		out = s.redactChecked(text)
+		out = s.redactChecked(normalized)
 	}
 	if valid := strings.ToValidUTF8(out, utf8Replacement); valid != out {
 		out = valid
@@ -74,12 +84,25 @@ func (r *Redactor) redactValueText(text string, limit int) (string, bool) {
 	return out, true
 }
 
+func (r *Redactor) normalizedValueMask() *Redactor {
+	if r == nil || len(r.mask) > maxValueBytes || utf8.ValidString(r.mask) {
+		return r
+	}
+	normalized := *r
+	normalized.mask = strings.ToValidUTF8(r.mask, utf8Replacement)
+	return &normalized
+}
+
 func (r *Redactor) valueMask() string {
 	mask := r.Mask()
+	if len(mask) > maxValueBytes {
+		return defaultMask
+	}
+	mask = strings.ToValidUTF8(mask, utf8Replacement)
 	if jsonStringSize(mask) > maxValueBytes {
 		return defaultMask
 	}
-	return strings.ToValidUTF8(mask, utf8Replacement)
+	return mask
 }
 
 func (r *Redactor) valueMarker(omitted int) valueOverflow {

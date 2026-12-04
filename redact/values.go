@@ -22,6 +22,7 @@ type valueWalk struct {
 	active                [maxValueDepth]valueIdentity
 	inputLeft, outputLeft int
 	preflight             bool
+	decodedJSON           bool
 }
 
 type valueIdentity struct {
@@ -64,7 +65,7 @@ func (w *valueWalk) exhausted() bool {
 }
 
 func (w *valueWalk) walk(v reflect.Value, depth int) any {
-	if depth > 0 {
+	if depth > 0 && !w.decodedJSON {
 		w.inputLeft -= valueNodeCost
 	}
 	if w.exhausted() {
@@ -79,10 +80,14 @@ func (w *valueWalk) walk(v reflect.Value, depth int) any {
 		}
 		return w.number(nil, "null")
 	}
-	if depth >= maxValueDepth || !w.enter(v, depth) {
+	if !w.allowsValue(v, depth) {
 		return w.placeholder(v)
 	}
 	return w.walkKnown(v, depth)
+}
+
+func (w *valueWalk) allowsValue(v reflect.Value, depth int) bool {
+	return w.decodedJSON || (depth < maxValueDepth && w.enter(v, depth))
 }
 
 func (w *valueWalk) walkKnown(v reflect.Value, depth int) any {
@@ -193,7 +198,7 @@ func (w *valueWalk) jsonNumber(value string) any {
 	if !w.takeText(len(value)) || w.preflight {
 		return nil
 	}
-	if !validJSONNumber(value) {
+	if !w.decodedJSON && !validJSONNumber(value) {
 		return w.renderText(value)
 	}
 	return w.number(json.Number(value), value)
