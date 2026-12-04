@@ -354,7 +354,7 @@ func (r *Redactor) prepareJSONBytes(raw string) (string, bool) {
 	}
 	// Repeated masked keys can collapse during decoding.
 	s := jsonSanitizer{r: r.normalizedValueMask(), left: sanitizeJSONRendered}
-	text := s.maskPEMStrings(raw)
+	text := s.maskCompositePEM(raw)
 	return text, !s.over()
 }
 

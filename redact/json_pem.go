@@ -39,6 +39,10 @@ func (p *jsonPEM) next(s string) bool {
 // block replaced by the JSON mask, each charged to the budget. The document
 // must be valid JSON. Text with no marker is returned as it came.
 func (s *jsonSanitizer) maskPEMStrings(text string) string {
+	return s.maskPEMTokens(text, nil)
+}
+
+func (s *jsonSanitizer) maskPEMTokens(text string, keys map[int]*pemKeyScope) string {
 	if !mayHoldEscapedPEM(text) {
 		return text
 	}
@@ -55,8 +59,12 @@ func (s *jsonSanitizer) maskPEMStrings(text string) string {
 		if mask == "" {
 			mask = s.r.jsonMask()
 		}
+		replacement := s.pemKeyMask(keys[start], mask)
+		if s.over() {
+			return false
+		}
 		out.WriteString(text[covered:start])
-		out.WriteString(mask)
+		out.WriteString(replacement)
 		covered, changed = end, true
 		return true
 	})
