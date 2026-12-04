@@ -34,10 +34,7 @@ func TestDiagnosticStreamFoldedHeaders(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			for cut := range len(test.input) + 1 {
-				checkDiagnosticChunks(t, []string{test.input[:cut], test.input[cut:]}, test.want)
-			}
-			checkDiagnosticChunks(t, chunksOf(test.input, 1), test.want)
+			checkShortDiagnosticSplits(t, test.input, test.want)
 		})
 	}
 }
@@ -49,6 +46,32 @@ func TestDiagnosticStreamFoldAfterOverlongRecord(t *testing.T) {
 	for _, cut := range []int{0, streamLineLimit, streamLineLimit + 2, len(input)} {
 		checkDiagnosticChunks(t, []string{input[:cut], input[cut:]}, want)
 	}
+}
+
+func TestDiagnosticFoldAcrossPEMBoundaries(t *testing.T) {
+	t.Parallel()
+	const header = "Authorization:\r\n "
+	const tail = " public\r\noutside"
+	input := header + pemBeginRSA + "\r\n example body\r\n " + pemEndRSA + tail
+	checkShortDiagnosticSplits(t, input, "Authorization:\r\n***\r\n***\r\n***\r\noutside")
+	input = header + pemBeginRSA + "\r\nexample body\r\n " + pemEndRSA + tail
+	checkShortDiagnosticSplits(t, input, "Authorization:\r\n***\r\n***\r\n***"+tail)
+}
+
+func TestDiagnosticFoldMasksReleasedHeldRecord(t *testing.T) {
+	t.Parallel()
+	const prefix = "Authorization:\n {\n\"note\":\"public\",\n"
+	const next = "{\n\"note\":\"old\",\n\"note\":\"public\"}"
+	want := "Authorization:\n***\n" + New(Options{}).Redact(next) + "\noutside"
+	checkShortDiagnosticSplits(t, prefix+next+"\noutside", want)
+}
+
+func checkShortDiagnosticSplits(t *testing.T, input, want string) {
+	t.Helper()
+	for cut := range len(input) + 1 {
+		checkDiagnosticChunks(t, []string{input[:cut], input[cut:]}, want)
+	}
+	checkDiagnosticChunks(t, chunksOf(input, 1), want)
 }
 
 func TestDiagnosticStreamClearsFoldOnFlush(t *testing.T) {

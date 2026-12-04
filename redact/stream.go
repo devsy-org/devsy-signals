@@ -101,16 +101,6 @@ func newDiagnosticStream(redactor *Redactor) (*chunkStream, error) {
 	return stream, nil
 }
 
-// streamSafe returns a redactor that writes the default mask. The record rules
-// read what the member stage wrote, and a configured mask can change how they
-// read the bytes around it: with the mask "pass", the text pass followed by
-// word becomes password. A custom mask is left for a later change.
-func (r *Redactor) streamSafe() *Redactor {
-	safe := *r
-	safe.mask = defaultMask
-	return &safe
-}
-
 func (s *chunkStream) RedactChunk(chunk string) string {
 	if s == nil {
 		return ""
@@ -120,7 +110,13 @@ func (s *chunkStream) RedactChunk(chunk string) string {
 	s.ensureBase()
 
 	var output strings.Builder
-	s.feed(s.maskMembers(chunk), &output)
+	s.members.mask = s.base.jsonMask()
+	size := diagnosticBatchSize(len(chunk), s.base.foldedHeaders)
+	for len(chunk) > size {
+		s.feed(s.members.write(chunk[:size]), &output)
+		chunk = chunk[size:]
+	}
+	s.feed(s.members.write(chunk), &output)
 	return output.String()
 }
 
@@ -168,14 +164,6 @@ func (s *chunkStream) ensureBase() {
 	}
 }
 
-// maskMembers runs before the record rules, on the bytes as they came in: a
-// record rule that replaced a key or the opening bracket of a value would
-// otherwise hide the member, and the lines under it would pass.
-func (s *chunkStream) maskMembers(text string) string {
-	s.members.mask = s.base.jsonMask()
-	return s.members.write(text)
-}
-
 func (s *chunkStream) ingest(text string, delimiter byte) {
 	if s.offset == s.lineStart {
 		s.pem.startLine(text, delimiter)
@@ -194,6 +182,9 @@ func (s *chunkStream) ingest(text string, delimiter byte) {
 
 func (s *chunkStream) trackLine(text string) {
 	if s.pem.open {
+		return
+	}
+	if s.base.foldedHeaders && s.pemRoll != nil && !s.recovering && s.tracker.skipPlain(text) {
 		return
 	}
 	s.trackText(text)

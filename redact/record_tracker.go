@@ -1,5 +1,7 @@
 package redact
 
+import "strings"
+
 // recordTracker follows JSON records across stream writes, including after
 // log prefixes. Bracketed text such as "[INFO]" stays ordinary text.
 type recordTracker struct {
@@ -13,6 +15,17 @@ type recordTracker struct {
 
 func (t *recordTracker) open() bool {
 	return t.scanner.open() || t.deep.depth != 0
+}
+
+// With no open record or opener, feed would only update the previous byte.
+func (t *recordTracker) skipPlain(text string) bool {
+	if t.open() || strings.ContainsAny(text, "{[") {
+		return false
+	}
+	if text != "" {
+		t.prev = text[len(text)-1]
+	}
+	return true
 }
 
 func (t *recordTracker) feed(c byte) bool {
