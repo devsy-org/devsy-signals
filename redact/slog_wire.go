@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type slogFormat uint8
@@ -23,6 +24,7 @@ type slogWire struct {
 	out    bytes.Buffer
 	format func(slog.Record)
 	mode   slogFormat
+	mask   slogMask
 }
 
 func newSlogWire(ctx context.Context, mode slogFormat) *slogWire {
@@ -44,6 +46,9 @@ func newSlogWire(ctx context.Context, mode slogFormat) *slogWire {
 
 // Format only values already copied to trusted, bounded types.
 func (w *slogWire) encode(value slog.Value) string {
+	if cached := w.mask.encoded(value); cached != "" {
+		return cached
+	}
 	if w.format == nil {
 		data, _ := json.Marshal(value.Any())
 		return string(data)
@@ -75,20 +80,78 @@ func (w *attrWalk) safeWire(value slog.Value) bool {
 }
 
 func (w *attrWalk) configuredSlogMask() string {
-	if w.wire.mode == slogCustom {
-		return w.redactor.valueMask()
+	return w.wire.mask.value
+}
+
+type slogMask struct {
+	value, plain, overflow string
+}
+
+func (m slogMask) encoded(value slog.Value) string {
+	if m.plain == "" {
+		return ""
 	}
-	mask := w.redactor.Mask()
-	if mask == defaultMask {
-		return mask
+	if value.Kind() == slog.KindString && value.String() == m.value {
+		return m.plain
 	}
-	if len(mask) <= maxValueBytes {
-		mask = strings.ToValidUTF8(mask, utf8Replacement)
-		if len(mask) <= maxValueBytes && w.safeWire(slog.StringValue(mask)) {
-			return mask
+	if value.Kind() == slog.KindAny {
+		if raw, ok := value.Any().(valueOverflow); ok && string(raw) == m.value {
+			return m.overflow
 		}
 	}
-	return defaultMask
+	return ""
+}
+
+func newSlogMask(r *Redactor, mode slogFormat) slogMask {
+	if mode == slogCustom {
+		return slogMask{value: r.valueMask()}
+	}
+	mask := r.Mask()
+	if mask == defaultMask {
+		return slogMask{value: mask}
+	}
+	if result := priceSlogMask(r, mode, boundedSlogMask(mask)); result.value != "" {
+		return result
+	}
+	return slogMask{value: defaultMask}
+}
+
+func boundedSlogMask(mask string) string {
+	if len(mask) <= maxValueBytes {
+		return strings.ToValidUTF8(mask, utf8Replacement)
+	}
+	var out strings.Builder
+	invalid := false
+	for len(mask) != 0 {
+		_, size := utf8.DecodeRuneInString(mask)
+		if size == 1 && mask[0] >= utf8.RuneSelf {
+			if !invalid {
+				out.WriteString(utf8Replacement)
+			}
+			invalid = true
+		} else {
+			out.WriteString(mask[:size])
+			invalid = false
+		}
+		mask = mask[size:]
+		if out.Len() > maxValueBytes {
+			return ""
+		}
+	}
+	return out.String()
+}
+
+func priceSlogMask(r *Redactor, mode slogFormat, mask string) slogMask {
+	if mask == "" || len(mask) > maxValueBytes || r.ContainsValue(mask) {
+		return slogMask{}
+	}
+	wire := newSlogWire(context.Background(), mode)
+	plain := wire.encode(slog.StringValue(mask))
+	if len(plain) == 0 || len(plain) > maxValueBytes || r.ContainsValue(plain) {
+		return slogMask{}
+	}
+	overflow := wire.encode(slog.AnyValue(valueOverflow(mask)))
+	return slogMask{value: mask, plain: plain, overflow: overflow}
 }
 
 func (w *attrWalk) slogText(text string) any {
@@ -96,9 +159,10 @@ func (w *attrWalk) slogText(text string) any {
 		return w.redactor.redactBounded(text)
 	}
 	if len(text) <= maxValueBytes {
-		if out, ok := w.redactor.redactValueText(
+		if out, ok := w.redactor.redactValueTextWithMask(
 			text,
 			slogRenderScratch,
+			w.configuredSlogMask,
 		); ok &&
 			len(out) <= maxValueBytes {
 			if len(w.wire.encode(slog.StringValue(out))) <= maxValueBytes {
@@ -118,23 +182,36 @@ func (w *attrWalk) guardValue(value any) (slog.Value, bool) {
 
 func (w *attrWalk) checkedSlogValue(value any) (slog.Value, bool) {
 	safe, ok := safeSlogValue(value)
-	if !ok || (w.redactor != nil && w.redactor.matcher != nil && w.redactor.unsafeValue(value)) {
+	if !ok || w.unsafeSlogValue(value) {
 		return slog.Value{}, false
 	}
 	return safe, w.safeWire(safe)
 }
 
+func (w *attrWalk) unsafeSlogValue(value any) bool {
+	if w.redactor == nil || w.redactor.matcher == nil {
+		return false
+	}
+	if _, scalar := slogName(value); scalar && w.wire.mode != slogCustom {
+		return w.redactor.matchesRawValue(value)
+	}
+	return w.redactor.unsafeValue(value)
+}
+
 func (w *attrWalk) maskValue(value any) (slog.Value, bool) {
 	for _, mask := range [...]string{w.configuredSlogMask(), defaultMask} {
-		var candidate any = mask
-		if _, overflow := value.(valueOverflow); overflow {
-			candidate = valueOverflow(mask)
-		}
-		if safe, ok := w.checkedSlogValue(candidate); ok {
+		if safe, ok := w.checkedSlogMask(mask, value); ok {
 			return safe, true
 		}
 	}
 	return slog.Value{}, false
+}
+
+func (w *attrWalk) checkedSlogMask(mask string, cause any) (slog.Value, bool) {
+	if _, overflow := cause.(valueOverflow); overflow {
+		return w.checkedSlogValue(valueOverflow(mask))
+	}
+	return w.checkedSlogValue(mask)
 }
 
 func (w *attrWalk) message(text string) (string, bool) {
@@ -161,12 +238,23 @@ func (w *attrWalk) appendPath(path, name string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if path != "" && name == "" {
-		quoted := strconv.Quote(full)
-		return full, len(quoted) <= maxValueBytes &&
-			!w.redactor.ContainsValue(full) && !w.redactor.ContainsValue(quoted)
+	key := w.textMemberName(path, full, name)
+	return full, len(key) != 0 && len(key) <= maxValueBytes &&
+		!w.redactor.ContainsValue(full) && !w.redactor.ContainsValue(key)
+}
+
+func (w *attrWalk) textMemberName(parent, path, originalLeaf string) string {
+	if parent != "" && originalLeaf == "" {
+		return strconv.Quote(path)
 	}
-	return full, w.safeName(full)
+	return w.wire.encode(slog.StringValue(path))
+}
+
+func (w *attrWalk) unsafeSlogTextMember(attr slog.Attr, parent, path string) bool {
+	encoded := w.wire.encode(attr.Value)
+	key := w.textMemberName(parent, path, attr.Key)
+	text, _ := slogName(attr.Value.Any())
+	return w.redactor.ContainsValue(key+"="+encoded) || w.redactor.ContainsValue(path+"="+text)
 }
 
 func textSlogPath(path, name string) (string, bool) {

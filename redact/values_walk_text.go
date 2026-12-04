@@ -66,12 +66,21 @@ func (w *valueWalk) mask() string {
 }
 
 func (w *valueWalk) renderText(text string) any {
-	out, ok := w.redactor.renderValueText(text, w.outputLeft)
+	render := w.redactor.renderValueText
+	if w.stockSlogMask != "" {
+		render = w.renderSlogText
+	}
+	out, ok := render(text, w.outputLeft)
 	if !ok {
 		w.outputLeft = -1
 		return nil
 	}
 	return w.addString(out)
+}
+
+func (w *valueWalk) renderSlogText(text string, limit int) (string, bool) {
+	out, ok := w.redactor.redactValueTextWithMask(text, limit, w.mask)
+	return out, ok && jsonStringSize(out) <= limit
 }
 
 func (r *Redactor) renderValueText(text string, limit int) (string, bool) {
@@ -80,11 +89,19 @@ func (r *Redactor) renderValueText(text string, limit int) (string, bool) {
 }
 
 func (r *Redactor) redactValueText(text string, limit int) (string, bool) {
+	return r.normalizedValueMask().redactValueTextWithMask(text, limit, r.valueMask)
+}
+
+func (r *Redactor) redactValueTextWithMask(
+	text string,
+	limit int,
+	mask func() string,
+) (string, bool) {
 	normalized := strings.ToValidUTF8(text, utf8Replacement)
 	if normalized != text && r.ContainsValue(text) {
-		return r.valueMask(), true
+		return mask(), true
 	}
-	s := jsonSanitizer{r: r.normalizedValueMask(), left: limit}
+	s := jsonSanitizer{r: r, left: limit}
 	if !s.redactsDirectly() && !s.fits(normalized) {
 		return "", false
 	}
@@ -95,7 +112,7 @@ func (r *Redactor) redactValueText(text string, limit int) (string, bool) {
 	if valid := strings.ToValidUTF8(out, utf8Replacement); valid != out {
 		out = valid
 		if r.ContainsValue(out) {
-			out = r.valueMask()
+			out = mask()
 		}
 	}
 	return out, true

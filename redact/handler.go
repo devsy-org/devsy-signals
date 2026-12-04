@@ -21,6 +21,12 @@ func NewHandler(next slog.Handler, r *Redactor) slog.Handler {
 	case *slog.TextHandler:
 		h.mode = slogText
 	}
+	h.mask = newSlogMask(r, h.mode)
+	if h.mode != slogCustom && r != nil && h.mask.value != r.Mask() {
+		copy := *r
+		copy.mask = h.mask.value
+		h.r = &copy
+	}
 	return h
 }
 
@@ -29,6 +35,7 @@ type redactingHandler struct {
 	r        *Redactor
 	bindings *slogBinding
 	mode     slogFormat
+	mask     slogMask
 	withLeft int
 	input    slogInputScope
 	spent    bool
@@ -39,7 +46,7 @@ func (h *redactingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *redactingHandler) Handle(ctx context.Context, record slog.Record) error {
-	walk := newAttrWalk(ctx, h.r, h.mode, maxAttrNodes)
+	walk := h.attrWalk(ctx, maxAttrNodes)
 	message, ok := walk.message(record.Message)
 	if !ok {
 		return nil
@@ -65,7 +72,7 @@ func (h *redactingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		return h
 	}
 	child := *h
-	walk := newAttrWalk(context.Background(), h.r, h.mode, h.withLeft)
+	walk := h.attrWalk(context.Background(), h.withLeft)
 	out := walk.groupAttrs(attrs, h.input)
 	child.withLeft, child.spent = max(walk.left, 0), walk.marked
 	child.bind(walk, out)
@@ -94,7 +101,7 @@ func (h *redactingHandler) allowedGroup(name string) slog.Handler {
 	if len(name) > maxValueBytes {
 		return h
 	}
-	walk := newAttrWalk(context.Background(), h.r, h.mode, h.withLeft)
+	walk := h.attrWalk(context.Background(), h.withLeft)
 	if safe, ok := walk.redactAttrName(name, false); ok {
 		h.bindGroup(name, safe)
 	} else {
@@ -131,11 +138,17 @@ func (h *redactingHandler) bind(walk *attrWalk, members []slogMember) {
 
 func (h *redactingHandler) exhaustGroup() slog.Handler {
 	h.spent = true
-	walk := newAttrWalk(context.Background(), h.r, h.mode, 0)
+	walk := h.attrWalk(context.Background(), 0)
 	if marker := walk.exhausted(); marker.present {
 		h.bind(walk, []slogMember{marker})
 	}
 	return h
+}
+
+func (h *redactingHandler) attrWalk(ctx context.Context, left int) *attrWalk {
+	wire := newSlogWire(ctx, h.mode)
+	wire.mask = h.mask
+	return &attrWalk{redactor: h.r, wire: wire, left: left, aliasLeft: maxAttrNodes}
 }
 
 func (w *attrWalk) shaped(a slog.Attr, scope slogInputScope) slogMember {

@@ -3,7 +3,6 @@ package redact
 import (
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -47,13 +46,11 @@ func (n *slogNames) reserve(members []slogMember) {
 	}
 }
 
-func (s slogScope) claim(member slogMember) (string, bool) {
-	name := member.name
-	if member.generated && s.conflicts(member, name) {
-		return s.alias(member)
+func (s slogScope) needsAlias(member slogMember) bool {
+	if member.generated {
+		return s.conflicts(member, member.name)
 	}
-	s.names.used[name] = true
-	return name, true
+	return s.renamed && !member.group && s.textConflict(member, member.name)
 }
 
 func (s slogScope) conflicts(member slogMember, name string) bool {
@@ -61,27 +58,15 @@ func (s slogScope) conflicts(member slogMember, name string) bool {
 	if n.natural[name] || n.used[name] {
 		return true
 	}
+	return s.textConflict(member, name)
+}
+
+func (s slogScope) textConflict(member slogMember, name string) bool {
 	if s.text == nil {
 		return false
 	}
 	path, ok := textSlogPath(s.path, name)
 	return ok && s.text.overlaps(path, member.group)
-}
-
-func (s slogScope) alias(member slogMember) (string, bool) {
-	base, n := member.name, s.names
-	history, key := s.aliasHistory(member)
-	for i := history[key] + 1; ; i++ {
-		suffix := "_" + strconv.Itoa(i)
-		if len(base)+len(suffix) > maxValueBytes {
-			return "", false
-		}
-		name := base + suffix
-		if !n.reserved[name] && !s.conflicts(member, name) {
-			n.reserved[name], n.used[name], history[key] = true, true, i
-			return name, true
-		}
-	}
 }
 
 func (s slogScope) aliasHistory(member slogMember) (map[string]int, string) {
@@ -94,15 +79,17 @@ func (s slogScope) aliasHistory(member slogMember) (map[string]int, string) {
 }
 
 type slogScope struct {
-	path  string
-	names *slogNames
-	text  *slogTextNames
-	check bool
+	path    string
+	names   *slogNames
+	text    *slogTextNames
+	check   bool
+	renamed bool
 }
 
 type slogTextNames struct {
 	paths    []string
 	used     map[string]bool
+	emitted  [][]string
 	suffixes map[string]int
 }
 
@@ -139,8 +126,53 @@ func (n slogTextNames) overlaps(path string, group bool) bool {
 		return false
 	}
 	prefix := path + "."
-	i, _ := slices.BinarySearch(n.paths, prefix)
-	return i < len(n.paths) && strings.HasPrefix(n.paths[i], prefix)
+	if hasSlogPrefix(n.paths, prefix) {
+		return true
+	}
+	return slices.ContainsFunc(n.emitted, func(paths []string) bool {
+		return hasSlogPrefix(paths, prefix)
+	})
+}
+
+func hasSlogPrefix(paths []string, prefix string) bool {
+	i, _ := slices.BinarySearch(paths, prefix)
+	return i < len(paths) && strings.HasPrefix(paths[i], prefix)
+}
+
+func (n *slogTextNames) remember(path string) {
+	if n.used[path] {
+		return
+	}
+	n.used[path] = true
+	if _, known := slices.BinarySearch(n.paths, path); !known {
+		n.addEmitted(path)
+	}
+}
+
+// Merge sorted runs only at equal sizes so inserts do not shift all existing paths.
+func (n *slogTextNames) addEmitted(path string) {
+	pending := []string{path}
+	for i, run := range n.emitted {
+		if run == nil {
+			n.emitted[i] = pending
+			return
+		}
+		pending = mergeSlogPaths(run, pending)
+		n.emitted[i] = nil
+	}
+	n.emitted = append(n.emitted, pending)
+}
+
+func mergeSlogPaths(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	for len(a) != 0 && len(b) != 0 {
+		if a[0] < b[0] {
+			out, a = append(out, a[0]), a[1:]
+		} else {
+			out, b = append(out, b[0]), b[1:]
+		}
+	}
+	return append(append(out, a...), b...)
 }
 
 func (w *attrWalk) rootAttrs(members []slogMember) []slog.Attr {
@@ -196,21 +228,57 @@ func (w *attrWalk) memberAttr(member slogMember, scope slogScope) (slog.Attr, in
 		return slog.Attr{}, 0, false
 	}
 	if member.group {
-		nested := slogScope{path: path, names: newSlogNames(member.children), text: scope.text}
+		nested := slogScope{
+			path: path, names: newSlogNames(member.children), text: scope.text,
+			renamed: scope.text != nil && (scope.renamed || member.generated),
+		}
 		return w.finishSlogGroup(name, w.attrs(member.children, w.groupScope(nested)), scope)
 	}
-	scope.rememberTextName(member, path)
-	return newNamedSlogAttr(name, member.value), 0, true
+	return w.finishSlogLeaf(newNamedSlogAttr(name, member.value), scope, path)
 }
 
 func (w *attrWalk) claimSlogName(member slogMember, scope slogScope) (string, bool) {
-	name, ok := scope.claim(member)
-	return name, ok && (name == member.name || w.safeName(name))
+	if scope.needsAlias(member) {
+		return w.slogAlias(member, scope)
+	}
+	scope.names.used[member.name] = true
+	return member.name, true
 }
 
-func (s slogScope) rememberTextName(member slogMember, path string) {
-	if member.generated && s.text != nil {
-		s.text.used[path] = true
+func (w *attrWalk) slogAlias(member slogMember, scope slogScope) (string, bool) {
+	history, key := scope.aliasHistory(member)
+	name, number, ok := findKeyAlias(member.name, history[key], func(number, size int) bool {
+		return number <= maxAttrNodes && w.aliasLeft > 0 && len(member.name)+size <= maxValueBytes
+	}, func(name string) bool { return w.fitsSlogAlias(member, scope, name) })
+	history[key] = number
+	if ok {
+		scope.names.reserved[name], scope.names.used[name] = true, true
+	}
+	return name, ok
+}
+
+func (w *attrWalk) fitsSlogAlias(member slogMember, scope slogScope, name string) bool {
+	if scope.names.reserved[name] || scope.conflicts(member, name) {
+		return false
+	}
+	if w.safeSlogAlias(scope.path, name) {
+		return true
+	}
+	w.aliasLeft--
+	return false
+}
+
+func (w *attrWalk) safeSlogAlias(path, name string) bool {
+	if !w.safeName(name) {
+		return false
+	}
+	_, ok := w.appendPath(path, name)
+	return ok
+}
+
+func (s slogScope) rememberTextName(path string) {
+	if s.text != nil {
+		s.text.remember(path)
 	}
 }
 

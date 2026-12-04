@@ -1,7 +1,6 @@
 package redact
 
 import (
-	"context"
 	"log/slog"
 )
 
@@ -12,14 +11,11 @@ const (
 )
 
 type attrWalk struct {
-	redactor *Redactor
-	wire     *slogWire
-	left     int
-	marked   bool
-}
-
-func newAttrWalk(ctx context.Context, r *Redactor, mode slogFormat, left int) *attrWalk {
-	return &attrWalk{redactor: r, wire: newSlogWire(ctx, mode), left: left}
+	redactor  *Redactor
+	wire      *slogWire
+	left      int
+	aliasLeft int
+	marked    bool
 }
 
 func (w *attrWalk) exhausted() slogMember {
