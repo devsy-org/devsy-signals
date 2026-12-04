@@ -150,7 +150,7 @@ func (c *corpusCase) expandAll() error {
 	if c.Generate != nil {
 		fields = append(fields, &c.Generate.Prefix, &c.Generate.Suffix)
 	}
-	lists := [][]string{c.Registered, c.MustNotContain, c.MustContain, c.Groups}
+	lists := [][]string{c.Registered, c.MustNotContain, c.MustContain, c.MustAppearOnce, c.Groups}
 	for _, list := range lists {
 		for i := range list {
 			fields = append(fields, &list[i])
