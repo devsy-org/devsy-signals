@@ -2,9 +2,14 @@ package redact
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 )
+
+func (valueOmitted) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("no safe value replacement")
+}
 
 func (w *valueWalk) takeText(size int) bool {
 	w.inputLeft -= size
@@ -71,15 +76,15 @@ func (r *Redactor) valueMask() string {
 	return strings.ToValidUTF8(mask, utf8Replacement)
 }
 
-func (r *Redactor) valueMarker(omitted int) string {
+func (r *Redactor) valueMarker(omitted int) valueOverflow {
 	marker := "[truncated " + strconv.Itoa(omitted) + " bytes]"
 	if r.ContainsValue(marker) {
-		return r.valueMask()
+		return valueOverflow(r.valueMask())
 	}
-	return marker
+	return valueOverflow(marker)
 }
 
-func (r *Redactor) redactBounded(text string) string {
+func (r *Redactor) redactBounded(text string) any {
 	if len(text) <= maxValueBytes {
 		if out, ok := r.renderValueText(text, maxValueBytes); ok {
 			return out
@@ -89,13 +94,23 @@ func (r *Redactor) redactBounded(text string) string {
 }
 
 func (r *Redactor) guardComposite(value any) any {
-	if r == nil || r.matcher == nil {
+	if r == nil || r.matcher == nil || !r.unsafeValueEncoding(value) {
 		return value
 	}
-	encoded, err := json.Marshal(value)
-	if err != nil || r.ContainsValue(string(encoded)) ||
-		r.unsafeUnescapedJSON(value, string(encoded), r.ContainsValue) {
-		return r.valueMask()
+	for _, mask := range []string{r.valueMask(), defaultMask} {
+		if r.unsafeValueEncoding(mask) {
+			continue
+		}
+		if _, overflow := value.(valueOverflow); overflow {
+			return valueOverflow(mask)
+		}
+		return mask
 	}
-	return value
+	return valueOmitted{}
+}
+
+func (r *Redactor) unsafeValueEncoding(value any) bool {
+	encoded, err := json.Marshal(value)
+	return err != nil || r.ContainsValue(string(encoded)) ||
+		r.unsafeUnescapedJSON(value, string(encoded), r.ContainsValue)
 }

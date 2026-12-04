@@ -29,6 +29,10 @@ type valueIdentity struct {
 	length  int
 }
 
+type valueOverflow string
+
+type valueOmitted struct{}
+
 // redactValue copies known values into JSON-safe types without invoking their
 // rendering methods. Unsupported values, cycles and deep nesting are replaced
 // with type placeholders. Oversized values are truncated.
@@ -36,7 +40,7 @@ func (r *Redactor) redactValue(v any) any {
 	w := valueWalk{redactor: r, inputLeft: maxValueBytes, outputLeft: maxValueBytes}
 	result := w.checked(reflect.ValueOf(v), 0)
 	if w.exhausted() {
-		return r.valueMarker(maxValueBytes)
+		result = r.valueMarker(maxValueBytes)
 	}
 	return r.guardComposite(result)
 }

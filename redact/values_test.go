@@ -58,9 +58,73 @@ func TestRedactValueTruncatesLargeText(t *testing.T) {
 	r := valueRedactor()
 	for _, prefix := range []string{"public context ", valueFixture, "password=", "authorization: "} {
 		input := prefix + strings.Repeat("x", maxValueBytes+1-len(prefix))
-		if got := r.redactValue(input); got != "[truncated 65537 bytes]" {
+		if got := r.redactValue(input); got != valueOverflow("[truncated 65537 bytes]") {
 			t.Errorf("prefix %q: expected a marker alone, got %s", prefix, clip(fmt.Sprint(got)))
 		}
+	}
+}
+
+func TestRedactValueDistinguishesOverflowFromUserText(t *testing.T) {
+	t.Parallel()
+	const marker = "[truncated 65537 bytes]"
+	r := valueRedactor()
+	literal := r.redactValue(marker)
+	if literal != marker {
+		t.Fatalf("literal marker is not ordinary text: got %T %q", literal, literal)
+	}
+	overflow := r.redactValue(strings.Repeat("x", maxValueBytes+1))
+	if overflow == literal {
+		t.Fatalf("overflow is indistinguishable from literal text: got %T %q", overflow, overflow)
+	}
+	if overflow != valueOverflow(marker) {
+		t.Errorf("expected a typed marker, got %T %q", overflow, overflow)
+	}
+}
+
+func TestRedactValuePreflightGuardsEncodedOverflow(t *testing.T) {
+	t.Parallel()
+	const registered = `"[truncated 65536 bytes]"`
+	r := New(Options{Values: []string{registered}})
+	number := json.Number(strings.Repeat("1", maxValueBytes+1))
+	value := r.redactValue(number)
+	encoded, err := json.Marshal(value)
+	if err != nil || r.ContainsValue(string(encoded)) {
+		t.Fatalf(
+			"preflight overflow serialized to a registered value: got %q, error %v",
+			encoded,
+			err,
+		)
+	}
+	if value != valueOverflow(defaultMask) {
+		t.Errorf("guarded overflow must retain its type, got %T %q", value, value)
+	}
+}
+
+func TestRedactValueChecksOverflowFallback(t *testing.T) {
+	t.Parallel()
+	r := New(Options{
+		Mask:   "configured",
+		Values: []string{`"[truncated 65537 bytes]"`, `"configured"`},
+	})
+	overflow := r.redactValue(strings.Repeat("x", maxValueBytes+1))
+	if overflow != valueOverflow(defaultMask) {
+		t.Fatalf(
+			"expected the safe default fallback with overflow type, got %T %q",
+			overflow,
+			overflow,
+		)
+	}
+}
+
+func TestRedactValueSignalsOmissionWhenNoSafeFallbackFits(t *testing.T) {
+	t.Parallel()
+	r := New(Options{Mask: "configured", Values: []string{`"`}})
+	overflow := r.redactValue(strings.Repeat("x", maxValueBytes+1))
+	if _, omitted := overflow.(valueOmitted); !omitted {
+		t.Errorf("expected a separate omission signal, got %T", overflow)
+	}
+	if encoded, err := json.Marshal(overflow); err == nil || len(encoded) != 0 {
+		t.Fatalf("expected omission rather than a registered token, got %q, error %v", encoded, err)
 	}
 }
 
@@ -78,7 +142,7 @@ func TestRedactValueStringOutputBoundary(t *testing.T) {
 		if err != nil || len(fit) != maxValueBytes {
 			t.Fatalf("unit %q: encoded size = %d, error = %v", unit, len(fit), err)
 		}
-		omitted := fmt.Sprintf("[truncated %d bytes]", len(content)+1)
+		omitted := valueOverflow(fmt.Sprintf("[truncated %d bytes]", len(content)+1))
 		if got := r.redactValue(content + "x"); got != omitted {
 			t.Errorf("unit %q: expected a marker, got %s", unit, clip(fmt.Sprint(got)))
 		}
@@ -129,7 +193,8 @@ func TestRedactValueRejectsConfiguredMaskExpansion(t *testing.T) {
 		t.Errorf("number: expected default mask, got %s", clip(fmt.Sprint(got)))
 	}
 	input := strings.Repeat("password=271828 ", 1024)
-	if got := r.redactValue(input); got != fmt.Sprintf("[truncated %d bytes]", len(input)) {
+	omitted := valueOverflow(fmt.Sprintf("[truncated %d bytes]", len(input)))
+	if got := r.redactValue(input); got != omitted {
 		t.Errorf("text: expected a marker, got %s", clip(fmt.Sprint(got)))
 	}
 }
@@ -166,15 +231,29 @@ func FuzzRedactValueScalarText(f *testing.F) {
 	}
 	r := valueRedactor()
 	f.Fuzz(func(t *testing.T, public string) {
-		value, ok := r.redactValue(public + " " + valueFixture).(string)
-		if !ok || !utf8.ValidString(value) || strings.Contains(value, valueFixture) {
-			t.Fatal("output must be a valid UTF-8 string without the registered value")
-		}
+		value := r.redactValue(public + " " + valueFixture)
 		rendered, err := json.Marshal(value)
 		if err != nil || len(rendered) > maxValueBytes {
 			t.Fatalf("rendered size = %d, error = %v", len(rendered), err)
 		}
+		assertRedactedValueText(t, value)
 	})
+}
+
+func assertRedactedValueText(t *testing.T, value any) {
+	t.Helper()
+	var rendered string
+	switch value := value.(type) {
+	case valueOverflow:
+		rendered = string(value)
+	case string:
+		rendered = value
+	default:
+		t.Fatalf("expected string or overflow, got %T", value)
+	}
+	if !utf8.ValidString(rendered) || strings.Contains(rendered, valueFixture) {
+		t.Fatal("output must be valid UTF-8 without the registered value")
+	}
 }
 
 func BenchmarkRedactValueOversizedText(b *testing.B) {

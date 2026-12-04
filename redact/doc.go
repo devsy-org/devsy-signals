@@ -166,7 +166,9 @@
 // The internal scalar walker uses a 64 KiB input budget, a 64 KiB JSON
 // output budget and a depth limit of 32. It handles known scalar kinds
 // without calling Error, String or MarshalJSON on caller types. Oversized
-// text is replaced in full by a truncation marker.
+// text is replaced in full by a typed truncation marker. Caller-supplied
+// strings remain strings even if their text matches the marker. If no
+// safe replacement can be rendered, the walker signals omission.
 //
 // # Budgets
 //
