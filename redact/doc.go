@@ -140,6 +140,8 @@
 // "[" or "{" that never forms a record does not count toward the next line's
 // limit. If a physical line inside a grouped record still needs a mask, the
 // stream masks the whole group.
+// The internal diagnostic mode also masks folded header continuations.
+// The ordinary stream does not join header lines.
 //
 // A private key BEGIN that has not been closed on its line starts a block,
 // even when escaped in a complete JSON line. The stream masks each body
