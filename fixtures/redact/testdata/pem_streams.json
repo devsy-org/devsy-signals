@@ -571,6 +571,7 @@
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
     ],
+    "expect_prefix": "{{masklines:1025}}*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
     "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
@@ -627,6 +628,7 @@
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
     ],
+    "expect_prefix": "{{masklines:1025}}*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
     "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
@@ -726,6 +728,7 @@
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
     ],
+    "expect_prefix": "{{masklines:1027}}*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
     "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
@@ -846,6 +849,7 @@
       "*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
       "plain after the cap\n"
     ],
+    "expect_prefix": "{{masklines:1027}}*** [private key block passed 64 KiB: later lines are not masked as a block]\n",
     "must_appear_once": ["*** [private key block passed 64 KiB: later lines are not masked as a block]\n"]
   },
   {
