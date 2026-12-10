@@ -35,6 +35,7 @@ type corpusCase struct {
 	MustContain    []string          `json:"must_contain"`
 	MustAppearOnce []string          `json:"must_appear_once"`
 	Expect         *string           `json:"expect"`
+	ExpectPrefix   *string           `json:"expect_prefix"`
 	ExpectInput    bool              `json:"expect_input"`
 	ValidJSON      bool              `json:"valid_json"`
 	Key            string            `json:"key"`
