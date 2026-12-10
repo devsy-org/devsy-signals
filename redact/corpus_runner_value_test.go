@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -18,34 +19,46 @@ func checkCorpusByteOutput(t *testing.T, c *corpusCase, output string) {
 	if (c.Mode != corpusValueMode && c.Mode != "attr") || len(c.MustNotContain) == 0 {
 		return
 	}
-	var value any
-	if err := json.Unmarshal([]byte(output), &value); err != nil {
-		t.Fatalf("invalid corpus JSON output: %v", err)
+	if !json.Valid([]byte(output)) {
+		t.Fatal("invalid corpus JSON output")
+	}
+	fields, err := corpusJSONStringValues(output)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, canary := range c.MustNotContain {
-		if corpusJSONContains(value, canary) {
+		if slices.ContainsFunc(
+			fields,
+			func(field string) bool { return corpusByteFieldContains(field, canary) },
+		) {
 			t.Errorf("canary %q leaked in the JSON byte value", canary)
 		}
 	}
 }
 
-func corpusJSONContains(value any, canary string) bool {
-	switch v := value.(type) {
-	case string:
-		return corpusByteFieldContains(v, canary)
-	case []any:
-		return slices.ContainsFunc(
-			v,
-			func(child any) bool { return corpusJSONContains(child, canary) },
-		)
-	case map[string]any:
-		for _, child := range v {
-			if corpusJSONContains(child, canary) {
-				return true
-			}
+// corpusJSONStringValues preserves every string value, including those under
+// repeated object keys. Input is already checked by json.Valid.
+func corpusJSONStringValues(output string) ([]string, error) {
+	decoder := json.NewDecoder(strings.NewReader(output))
+	decoder.UseNumber()
+	var fields []string
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return fields, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if value, ok := token.(string); ok && !corpusJSONKey(output[decoder.InputOffset():]) {
+			fields = append(fields, value)
 		}
 	}
-	return false
+}
+
+// A string token in valid JSON is a key exactly when a colon follows it.
+func corpusJSONKey(rest string) bool {
+	return strings.HasPrefix(strings.TrimLeft(rest, " \n\r\t"), ":")
 }
 
 func corpusByteFieldContains(field, canary string) bool {
@@ -248,19 +261,16 @@ func TestCorpusByteFieldContains(t *testing.T) {
 	}
 }
 
-func TestCorpusJSONContainsNestedByteField(t *testing.T) {
+func TestCorpusJSONStringValues(t *testing.T) {
 	t.Parallel()
 	const canary = "synthetic-nested-canary"
 	encoded := base64.StdEncoding.EncodeToString([]byte("x" + canary + "tail"))
-	var output any
-	data := []byte(`{"nested":[{"body":"` + encoded + `"}]}`)
-	if err := json.Unmarshal(data, &output); err != nil {
+	data := `{"nested":[{"body":"` + encoded + `","body":"retained"}],"` + encoded + `" : 0}`
+	got, err := corpusJSONStringValues(data)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !corpusJSONContains(output, canary) {
-		t.Error("missed encoded bytes in a nested JSON string")
-	}
-	if corpusJSONContains(output, "another-canary") {
-		t.Error("matched an absent canary")
+	if len(got) != 2 || !corpusByteFieldContains(got[0], canary) || got[1] != "retained" {
+		t.Fatalf("got %q, want both nested values and no keys", got)
 	}
 }
