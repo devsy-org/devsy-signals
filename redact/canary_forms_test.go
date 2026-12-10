@@ -41,15 +41,38 @@ func canaryForms(canary string) []string {
 	return slices.Compact(forms)
 }
 
-func TestCanaryFormsKeepsCaseOutsidePercentEscapes(t *testing.T) {
-	t.Parallel()
-	forms := canaryForms("A/B?")
-	for _, want := range []string{"A%2FB%3F", "A%2fB%3f"} {
-		if !slices.Contains(forms, want) {
-			t.Errorf("missing case-preserving URL form %q", want)
+// corpusCanaryMatch keeps literal and base64 checks case-sensitive. Only the
+// expected URL forms are compared against percent-normalized output.
+func corpusCanaryMatch(output, percentNormalized, canary string) string {
+	for _, form := range canaryForms(canary) {
+		if strings.Contains(output, form) {
+			return form
 		}
 	}
-	if slices.Contains(forms, "a%2fb%3f") {
-		t.Error("URL form lowercased characters outside escapes")
+	for _, form := range []string{url.QueryEscape(canary), url.PathEscape(canary)} {
+		normalized := lowerPercent(form)
+		if strings.Contains(normalized, "%") && strings.Contains(percentNormalized, normalized) {
+			return form
+		}
+	}
+	return ""
+}
+
+func TestCorpusCanaryMatchPercentCase(t *testing.T) {
+	t.Parallel()
+	const canary = "A/B?"
+	for _, output := range []string{"A%2FB%3F", "A%2fB%3f", "A%2fB%3F", "A%2FB%3f"} {
+		if corpusCanaryMatch(output, lowerPercent(output), canary) == "" {
+			t.Errorf("missed URL form %q", output)
+		}
+	}
+	for _, output := range []string{"a%2fB%3F", "A%2fb%3F", "A%2gB%3F"} {
+		if corpusCanaryMatch(output, lowerPercent(output), canary) != "" {
+			t.Errorf("matched different URL form %q", output)
+		}
+	}
+	const invalid = "literal%Az"
+	if lowerPercent(invalid) != invalid {
+		t.Error("changed a malformed percent escape")
 	}
 }
