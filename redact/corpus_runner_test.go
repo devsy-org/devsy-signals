@@ -118,12 +118,8 @@ func runCorpusCase(t *testing.T, c *corpusCase) {
 func checkCorpusOutput(t *testing.T, c *corpusCase, output string) {
 	t.Helper()
 	checkCorpusByteOutput(t, c, output)
-	for _, canary := range c.MustNotContain {
-		for _, form := range canaryForms(canary) {
-			if strings.Contains(output, form) {
-				t.Errorf("canary %q leaked as %q\noutput: %s", canary, form, clip(output))
-			}
-		}
+	if len(c.MustNotContain) != 0 {
+		checkCorpusCanaries(t, c.MustNotContain, output)
 	}
 	for _, want := range c.MustContain {
 		if !strings.Contains(output, want) {
@@ -138,13 +134,41 @@ func checkCorpusOutput(t *testing.T, c *corpusCase, output string) {
 	checkCorpusShape(t, c, output)
 }
 
+func checkCorpusCanaries(t *testing.T, canaries []string, output string) {
+	t.Helper()
+	percentNormalized := lowerPercent(output)
+	for _, canary := range canaries {
+		if form := corpusCanaryMatch(output, percentNormalized, canary); form != "" {
+			t.Errorf("canary %q leaked as %q\noutput: %s", canary, form, clip(output))
+		}
+	}
+}
+
 func checkCorpusShape(t *testing.T, c *corpusCase, output string) {
 	t.Helper()
 	if c.Expect != nil && output != *c.Expect {
 		t.Errorf("output = %q, want %q", clip(output), clip(*c.Expect))
 	}
+	if !corpusPrefixMatches(c.ExpectPrefix, output) {
+		t.Errorf("output prefix = %q, want %q", clip(output), clip(*c.ExpectPrefix))
+	}
 	if c.ValidJSON && !json.Valid([]byte(output)) {
 		t.Errorf("output is not valid JSON: %s", clip(output))
+	}
+}
+
+func corpusPrefixMatches(expected *string, output string) bool {
+	return expected == nil || strings.HasPrefix(output, *expected)
+}
+
+func TestCorpusMaskedPrefix(t *testing.T) {
+	t.Parallel()
+	prefix := "***\n***\ncap marker\n"
+	if !corpusPrefixMatches(&prefix, prefix+"public after the cap\n") {
+		t.Error("masked output with public suffix did not match")
+	}
+	if corpusPrefixMatches(&prefix, "***\nsynthetic body\ncap marker\npublic after the cap\n") {
+		t.Error("accepted a body line before the cap marker")
 	}
 }
 
