@@ -33,7 +33,10 @@ type corpusCase struct {
 	AllSplits      bool              `json:"all_splits"`
 	MustNotContain []string          `json:"must_not_contain"`
 	MustContain    []string          `json:"must_contain"`
+	MustAppearOnce []string          `json:"must_appear_once"`
 	Expect         *string           `json:"expect"`
+	ExpectPrefix   *string           `json:"expect_prefix"`
+	ExpectInput    bool              `json:"expect_input"`
 	ValidJSON      bool              `json:"valid_json"`
 	Key            string            `json:"key"`
 	Groups         []string          `json:"groups"`
