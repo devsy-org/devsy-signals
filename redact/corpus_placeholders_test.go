@@ -50,8 +50,11 @@ func evalPlaceholder(name, arg string) (string, error) {
 	if value, ok := slicePlaceholder(name, arg); ok {
 		return value, nil
 	}
-	if name == "stars" {
-		return starsPlaceholder(arg)
+	switch name {
+	case "stars":
+		return repeatPlaceholder("*", arg)
+	case "masklines":
+		return repeatPlaceholder(defaultMask+"\n", arg)
 	}
 	return "", fmt.Errorf("unknown placeholder function %q", name)
 }
@@ -81,9 +84,10 @@ var placeholderEncoders = map[string]func(string) string{
 func lowerPercent(text string) string {
 	out := []byte(text)
 	for i := 0; i+2 < len(out); i++ {
-		if out[i] == '%' {
+		if out[i] == '%' && isHexDigit(out[i+1]) && isHexDigit(out[i+2]) {
 			out[i+1] = lowerHexByte(out[i+1])
 			out[i+2] = lowerHexByte(out[i+2])
+			i += 2
 		}
 	}
 	return string(out)
@@ -123,13 +127,13 @@ func encodeAligned(enc *base64.Encoding, arg string, pad int, stableOnly bool) s
 	return full[(pad*8+5)/6 : (pad+len(arg))*8/6]
 }
 
-// starsPlaceholder repeats the mask byte so fixtures hold no literal run of it.
-func starsPlaceholder(arg string) (string, error) {
+// repeatPlaceholder keeps long repetitions out of the fixture.
+func repeatPlaceholder(text, arg string) (string, error) {
 	count, err := strconv.Atoi(arg)
 	if err != nil || count < 0 {
-		return "", fmt.Errorf("bad stars count %q", arg)
+		return "", fmt.Errorf("bad repeat count %q", arg)
 	}
-	return strings.Repeat("*", count), nil
+	return strings.Repeat(text, count), nil
 }
 
 func slicePlaceholder(name, arg string) (string, bool) {
@@ -150,7 +154,7 @@ func (c *corpusCase) expandAll() error {
 	if c.Generate != nil {
 		fields = append(fields, &c.Generate.Prefix, &c.Generate.Suffix)
 	}
-	lists := [][]string{c.Registered, c.MustNotContain, c.MustContain, c.Groups}
+	lists := [][]string{c.Registered, c.MustNotContain, c.MustContain, c.MustAppearOnce, c.Groups}
 	for _, list := range lists {
 		for i := range list {
 			fields = append(fields, &list[i])
@@ -163,10 +167,17 @@ func (c *corpusCase) expandAll() error {
 		}
 		c.Env[key] = expanded
 	}
-	if c.Expect != nil {
-		fields = append(fields, c.Expect)
-	}
+	fields = appendOptionalFields(fields, c.Expect, c.ExpectPrefix)
 	return expandFields(fields)
+}
+
+func appendOptionalFields(fields []*string, optional ...*string) []*string {
+	for _, field := range optional {
+		if field != nil {
+			fields = append(fields, field)
+		}
+	}
+	return fields
 }
 
 func expandFields(fields []*string) error {
