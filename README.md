@@ -1,5 +1,10 @@
 # devsy-signals
 
+> **No longer maintained.** This code now lives in
+> [devsy-org/devsy](https://github.com/devsy-org/devsy/tree/main/signals) as the module
+> `github.com/devsy-org/devsy/signals`. Published versions keep working, but they get
+> no more fixes.
+
 Shared observability contract for Devsy: the record envelope, error codes, attribute keys, trace context and redaction. Core, the runtime SDK, providers and Desktop pin released tags of this repository, so none of them depends on unreleased Core code.
 
 ## Layout
